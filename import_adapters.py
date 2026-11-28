@@ -36,7 +36,10 @@ Currently supported:
   This is NOT the same as Health Connect's own "Backup and restore"
   export, which is an undocumented raw SQLite snapshot and isn't
   parsed here. See adapt_health_connect for exactly which record types
-  are mapped.
+  are mapped. This adapter emits the canonical ingestion contract (ingest.py):
+  every record becomes validated observations (AdaptedImport.canonical_records),
+  and the daily aggregates are computed from the ones the contract accepted.
+  The other adapters still use the legacy path alone.
 - "whoop" — JSON saved from the WHOOP Developer API (v2): sleep, recovery and workout records,
   each kept as its own observation with source "WHOOP". This is NOT the CSV that WHOOP's app
   exports, whose column headers are not documented and aren't parsed here. See adapt_whoop
@@ -59,6 +62,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from ingest import MAX_TEXT_LENGTH, CanonicalRecord, normalize_batch
 from metric_registry import metric_bounds
 
 
@@ -93,6 +97,12 @@ class AdaptedImport(NamedTuple):
     # times it appeared. Powers `--report`'s "Unsupported" section; empty
     # for the csv path, which has no such concept.
     unsupported_types: dict[str, int] = {}
+    # The observations an adapter that emits the canonical ingestion contract (ingest.py) had validated:
+    # metric, naive local timestamp, canonical value and unit, plus source, timezone and source_record_id where
+    # the provider supplies them. Health Connect fills it; the other adapters still leave it empty and use the
+    # legacy rows/raw_measurements path alone. The measurements table has no column for source_record_id,
+    # timezone or quality, so they are carried here, not stored.
+    canonical_records: list[CanonicalRecord] = []
 
 
 # HealthKit quantity-type identifier -> our column name, for the record
@@ -482,6 +492,176 @@ def _read_health_connect_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _hc_local_time(when: datetime, offset: timezone | None) -> datetime:
+    """The record's local wall-clock time as a naive datetime: the contract's timestamp form (ingest.py).
+
+    The same conversion _hc_day makes, kept: an aware instant is converted once to the record's own zone offset
+    when it has a valid one, and a timestamp with no offset is already wall-clock time and is not converted.
+    """
+    if offset is not None and when.tzinfo is not None:
+        when = when.astimezone(offset)
+    return when.replace(tzinfo=None)
+
+
+def _hc_timezone(offset_field: Any, when: datetime) -> str | None:
+    """The original UTC offset a record's local time is expressed in, in the form ingest.py accepts ("+02:00",
+    "UTC"), or None when the record says none. The record's own zone offset field wins, else the offset written in
+    the timestamp string; a timestamp with neither is wall-clock time of unknown zone. An offset the contract cannot
+    hold (seconds, or beyond +/-14:00) is left out, never rounded to a different one."""
+    offset = _hc_zone_offset(offset_field)
+    if offset is None:
+        offset = when.tzinfo  # type: ignore[assignment]
+    if offset is None:
+        return None
+    seconds = int(offset.utcoffset(None).total_seconds())
+    if seconds % 60 or abs(seconds) > 14 * 3600:
+        return None
+    if seconds == 0:
+        return "UTC"
+    hours, minutes = divmod(abs(seconds) // 60, 60)
+    return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
+
+
+def _hc_source_record_id(rtype: str, record_id: Any, detail: str | None = None) -> str | None:
+    """A stable id for one observation, derived only from Health Connect's own metadata.id (which is unique per
+    record type, not across types) plus, for a record that yields several observations, the sample's or stage's own
+    time. None when the record has no usable id: nothing is invented from values and timestamps."""
+    if not isinstance(record_id, str) or not record_id.strip():
+        return None
+    value = f"{rtype}:{record_id.strip()}" + (f"@{detail.strip()}" if detail else "")
+    return value if len(value) <= MAX_TEXT_LENGTH else None
+
+
+class _HcObservation(NamedTuple):
+    raw: dict[str, Any]  # CanonicalRecord-shaped; nothing reaches an aggregate or the database without ingest's verdict
+    record: int  # index of the source record in the export, so a rejected record is counted once
+    day: str  # the local calendar day the observation is attributed to
+    when: datetime  # the instant as parsed (a day's weight is its latest reading)
+    id_key: tuple[str, str] | None  # (recordType, metadata.id) when the record has one
+    seconds: float | None = None  # sleep only: the exact duration, so a day is still summed in seconds
+
+
+_HC_SUPPORTED_TYPES = frozenset(
+    {
+        "StepsRecord",
+        "HeartRateRecord",
+        "RestingHeartRateRecord",
+        "HeartRateVariabilityRmssdRecord",
+        "HeartRateVariabilityRecord",
+        "WeightRecord",
+        "ExerciseSessionRecord",
+        "SleepSessionRecord",
+    }
+)
+
+
+def _hc_observations(index: int, rtype: str, record: dict[str, Any], origin: str | None) -> list[_HcObservation]:
+    """Map one Health Connect record to its canonical observations (CanonicalRecord-shaped dicts, not yet
+    validated). Raises KeyError/TypeError/ValueError/RowError for a record that cannot be read, and then none of
+    its observations are returned."""
+    metadata = record.get("metadata")
+    record_id = metadata.get("id") if isinstance(metadata, dict) else None
+    id_key = (rtype, record_id.strip()) if isinstance(record_id, str) and record_id.strip() else None
+
+    def observation(
+        metric: str,
+        when: datetime,
+        offset_field: Any,
+        value: Any,
+        unit: Any,
+        day: str,
+        detail: str | None = None,
+        seconds: float | None = None,
+    ) -> _HcObservation:
+        offset = _hc_zone_offset(offset_field)
+        raw = {
+            "metric": metric,
+            "timestamp": _hc_local_time(when, offset).isoformat(),
+            "value": value,
+            "unit": unit,
+            "source": origin,
+            "source_record_id": _hc_source_record_id(rtype, record_id, detail),
+            "timezone": _hc_timezone(offset_field, when),
+        }
+        return _HcObservation(raw, index, day, when, id_key, seconds)
+
+    if rtype == "StepsRecord":
+        when = _parse_hc_datetime(record["startTime"])
+        count = _finite_float(record["count"], "StepsRecord count")
+        offset_field = record.get("startZoneOffset")
+        day = _hc_day(when, _hc_zone_offset(offset_field))
+        return [observation("steps", when, offset_field, count, "count", day)]
+    if rtype == "HeartRateRecord":
+        offset_field = record.get("startZoneOffset")
+        offset = _hc_zone_offset(offset_field)
+        found = []
+        for sample in record.get("samples", []):
+            when = _parse_hc_datetime(sample["time"])
+            bpm = _finite_float(sample["beatsPerMinute"], "HeartRateRecord sample")
+            found.append(
+                observation("heart_rate", when, offset_field, bpm, "bpm", _hc_day(when, offset), str(sample["time"]))
+            )
+        return found
+    if rtype == "RestingHeartRateRecord":
+        when = _parse_hc_datetime(record["time"])
+        bpm = _finite_float(record["beatsPerMinute"], "RestingHeartRateRecord")
+        offset_field = record.get("zoneOffset")
+        day = _hc_day(when, _hc_zone_offset(offset_field))
+        return [observation("resting_heart_rate", when, offset_field, bpm, "bpm", day)]
+    if rtype in ("HeartRateVariabilityRmssdRecord", "HeartRateVariabilityRecord"):
+        when = _parse_hc_datetime(record["time"])
+        ms = record.get("heartRateVariabilityMillis", record.get("heartRateVariabilityRmssd"))
+        hrv = _finite_float(ms, "HeartRateVariability record")
+        offset_field = record.get("zoneOffset")
+        day = _hc_day(when, _hc_zone_offset(offset_field))
+        return [observation("hrv_ms", when, offset_field, hrv, "ms", day)]
+    if rtype == "WeightRecord":
+        when = _parse_hc_datetime(record["time"])
+        weight = record["weight"]
+        given = weight.get("unit")
+        unit = given.strip().lower() if isinstance(given, str) else ("" if given is None else given)
+        value = _finite_float(weight["value"], "WeightRecord")
+        if unit in _LB_UNITS:
+            value, unit = value * _LB_TO_KG, "kg"
+        elif unit in _KG_UNITS:
+            unit = "kg"
+        # Any other unit goes to the validator as given, with the value unconverted: it rejects the record
+        # (a unit that needs a conversion is the adapter's job, and this one has none to apply).
+        offset_field = record.get("zoneOffset")
+        day = _hc_day(when, _hc_zone_offset(offset_field))
+        return [observation("weight_kg", when, offset_field, value, unit, day)]
+    if rtype == "ExerciseSessionRecord":
+        start = _parse_hc_datetime(record["startTime"])
+        end = _parse_hc_datetime(record["endTime"])
+        offset_field = record.get("startZoneOffset")
+        day = _hc_day(start, _hc_zone_offset(offset_field))
+        return [observation("workout_minutes", start, offset_field, (end - start).total_seconds() / 60, "min", day)]
+    if rtype == "SleepSessionRecord":
+        start = _parse_hc_datetime(record["startTime"])
+        offset_field = record.get("startZoneOffset")
+        # Every stage is attributed to the day the *session* started, so a night crossing midnight stays on one day.
+        day = _hc_day(start, _hc_zone_offset(offset_field))
+        found = []
+        stages = record.get("stages") or []
+        if stages:
+            for stage in stages:
+                if stage.get("stage") in _HC_ASLEEP_STAGES:
+                    s = _parse_hc_datetime(stage["startTime"])
+                    e = _parse_hc_datetime(stage["endTime"])
+                    seconds = (e - s).total_seconds()
+                    found.append(
+                        observation(
+                            "sleep_hours", s, offset_field, seconds / 3600, "h", day, str(stage["startTime"]), seconds
+                        )
+                    )
+        else:
+            end = _parse_hc_datetime(record["endTime"])
+            seconds = (end - start).total_seconds()
+            found.append(observation("sleep_hours", start, offset_field, seconds / 3600, "h", day, None, seconds))
+        return found
+    return []
+
+
 def adapt_health_connect(path: Path) -> AdaptedImport:
     """Parse a Health Connect record-JSON export (see the module
     docstring for exactly which export shape this expects) and aggregate
@@ -497,6 +677,16 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     - sleep_hours: summed duration of SleepSessionRecord stages in
       _HC_ASLEEP_STAGES, or the whole session if a record has no stages
       (attributed to the day the session/stage started)
+
+    Every record is first mapped to canonical observations (one per steps/exercise/resting-heart-rate/HRV/weight
+    record, one per heart-rate sample, one per asleep sleep stage, or one for a sleep session without stages)
+    and validated by ingest.normalize_batch, the ingestion contract: a metric, a naive local timestamp, a finite
+    value inside the metric's bounds, the canonical unit. An observation the contract rejects is reported on stderr,
+    its record counted once in `skipped`, and it never reaches an aggregate; the rest of the import carries on. The
+    aggregates below are computed from the accepted observations only, and those observations are returned as
+    `canonical_records`, each with its source (metadata.dataOrigin.packageName, None when absent: nothing is
+    invented), the original UTC offset where the record states one (the contract can only hold whole-minute offsets
+    up to +/-14:00; any other is left out) and a source_record_id built from metadata.id only (None without one).
 
     Days are the user's local calendar days. Interval records (steps, heart rate, exercise, sleep) are
     placed by their startZoneOffset, instantaneous records (resting heart rate, HRV, weight) by their
@@ -516,7 +706,8 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     equal values from different data origins, and one id on two different
     recordTypes are all kept. One id whose content differs (a record edited
     between exports) is also kept, with a warning on stderr, since which
-    version is right cannot be told from the file.
+    version is right cannot be told from the file; the canonical records of such an id carry no
+    source_record_id, as it no longer names one record.
 
     steps, workout_minutes and sleep_hours are also stored one day total per data origin
     (metadata.dataOrigin.packageName), as raw_measurements under that package name, instead of one
@@ -533,21 +724,13 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     if not isinstance(records, list):
         sys.exit(f"Error: {path} doesn't look like a Health Connect export (expected a JSON array of records).")
 
-    step_sum: dict[str, float] = defaultdict(float)
-    heart_rate_readings: dict[str, list[float]] = defaultdict(list)
-    resting_hr_readings: dict[str, list[float]] = defaultdict(list)
-    hrv_readings: dict[str, list[float]] = defaultdict(list)
-    weight_latest: dict[str, tuple[datetime, float]] = {}
-    exercise_minutes: dict[str, float] = defaultdict(float)
-    sleep_seconds: dict[str, float] = defaultdict(float)
-    # The same three summed totals (sleep in seconds), split by the data origin that wrote the records:
-    # (metric, day, origin).
-    summed_by_origin: dict[tuple[str, str, str | None], float] = defaultdict(float)
+    observations: list[_HcObservation] = []
     unsupported_types: defaultdict[str, int] = defaultdict(int)
     seen_ids: dict[tuple[str, str], str] = {}  # (recordType, metadata.id) -> the record's content, as first seen
+    conflicting_ids: set[tuple[str, str]] = set()
     skipped = 0
 
-    for record in records:
+    for index, record in enumerate(records):
         try:
             rtype = record.get("recordType")
             metadata = record.get("metadata")
@@ -560,62 +743,14 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
                 elif seen_ids[key] == content:
                     continue  # the same record exported twice
                 else:
+                    conflicting_ids.add(key)
                     print(
                         f"Warning: {path} has {rtype} id {record_id!r} more than once with different content; "
                         "keeping both.",
                         file=sys.stderr,
                     )
-            if rtype == "StepsRecord":
-                when = _parse_hc_datetime(record["startTime"])
-                count = _finite_float(record["count"], "StepsRecord count")  # parse before touching the defaultdict
-                day = _hc_day(when, _hc_zone_offset(record.get("startZoneOffset")))
-                step_sum[day] += count
-                summed_by_origin[("steps", day, origin)] += count
-            elif rtype == "HeartRateRecord":
-                sample_offset = _hc_zone_offset(record.get("startZoneOffset"))
-                for sample in record.get("samples", []):
-                    when = _parse_hc_datetime(sample["time"])
-                    bpm = _finite_float(sample["beatsPerMinute"], "HeartRateRecord sample")
-                    heart_rate_readings[_hc_day(when, sample_offset)].append(bpm)
-            elif rtype == "RestingHeartRateRecord":
-                when = _parse_hc_datetime(record["time"])
-                bpm = _finite_float(record["beatsPerMinute"], "RestingHeartRateRecord")
-                resting_hr_readings[_hc_day(when, _hc_zone_offset(record.get("zoneOffset")))].append(bpm)
-            elif rtype in ("HeartRateVariabilityRmssdRecord", "HeartRateVariabilityRecord"):
-                when = _parse_hc_datetime(record["time"])
-                ms = record.get("heartRateVariabilityMillis", record.get("heartRateVariabilityRmssd"))
-                hrv = _finite_float(ms, "HeartRateVariability record")
-                hrv_readings[_hc_day(when, _hc_zone_offset(record.get("zoneOffset")))].append(hrv)
-            elif rtype == "WeightRecord":
-                when = _parse_hc_datetime(record["time"])
-                weight = record["weight"]
-                unit = (weight.get("unit") or "").strip().lower()
-                value = _weight_to_kg(_finite_float(weight["value"], "WeightRecord"), unit, "WeightRecord")
-                day = _hc_day(when, _hc_zone_offset(record.get("zoneOffset")))
-                prior = weight_latest.get(day)
-                if prior is None or when > prior[0]:
-                    weight_latest[day] = (when, value)
-            elif rtype == "ExerciseSessionRecord":
-                start = _parse_hc_datetime(record["startTime"])
-                end = _parse_hc_datetime(record["endTime"])
-                day = _hc_day(start, _hc_zone_offset(record.get("startZoneOffset")))
-                exercise_minutes[day] += (end - start).total_seconds() / 60
-                summed_by_origin[("workout_minutes", day, origin)] += (end - start).total_seconds() / 60
-            elif rtype == "SleepSessionRecord":
-                start = _parse_hc_datetime(record["startTime"])
-                day = _hc_day(start, _hc_zone_offset(record.get("startZoneOffset")))
-                stages = record.get("stages") or []
-                if stages:
-                    for stage in stages:
-                        if stage.get("stage") in _HC_ASLEEP_STAGES:
-                            s = _parse_hc_datetime(stage["startTime"])
-                            e = _parse_hc_datetime(stage["endTime"])
-                            sleep_seconds[day] += (e - s).total_seconds()
-                            summed_by_origin[("sleep_hours", day, origin)] += (e - s).total_seconds()
-                else:
-                    end = _parse_hc_datetime(record["endTime"])
-                    sleep_seconds[day] += (end - start).total_seconds()
-                    summed_by_origin[("sleep_hours", day, origin)] += (end - start).total_seconds()
+            if rtype in _HC_SUPPORTED_TYPES:
+                observations.extend(_hc_observations(index, rtype, record, origin))
             elif rtype:
                 # A recordType this adapter doesn't map to a column (e.g.
                 # BloodPressureRecord, OxygenSaturationRecord, dozens of
@@ -624,6 +759,62 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
         except (KeyError, TypeError, ValueError, RowError) as exc:
             print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
             skipped += 1
+
+    # An id shared by two versions of a record does not identify either of them.
+    for obs in observations:
+        if obs.id_key in conflicting_ids:
+            obs.raw["source_record_id"] = None
+
+    # The ingestion contract is the only way in: what it rejects is skipped (one count per source record,
+    # whatever the number of its observations) and never aggregated.
+    batch = normalize_batch(obs.raw for obs in observations)
+    rejected = dict(batch.rejected)
+    reported: set[int] = set()
+    for position, reason in batch.rejected:
+        record_index = observations[position].record
+        if record_index not in reported:
+            reported.add(record_index)
+            print(f"Skipping a record in {path}: {reason}", file=sys.stderr)
+    skipped += len(reported)
+    accepted = [obs for position, obs in enumerate(observations) if position not in rejected]
+
+    step_sum: dict[str, float] = defaultdict(float)
+    heart_rate_readings: dict[str, list[float]] = defaultdict(list)
+    resting_hr_readings: dict[str, list[float]] = defaultdict(list)
+    hrv_readings: dict[str, list[float]] = defaultdict(list)
+    weight_latest: dict[str, tuple[datetime, float]] = {}
+    exercise_minutes: dict[str, float] = defaultdict(float)
+    sleep_seconds: dict[str, float] = defaultdict(float)
+    # The same three summed totals (sleep in seconds), split by the data origin that wrote the records:
+    # (metric, day, origin).
+    summed_by_origin: dict[tuple[str, str, str | None], float] = defaultdict(float)
+
+    for obs, canonical in zip(accepted, batch.records, strict=True):
+        day, value = obs.day, canonical.value
+        if canonical.metric == "steps":
+            step_sum[day] += value
+            summed_by_origin[("steps", day, canonical.source)] += value
+        elif canonical.metric == "heart_rate":
+            heart_rate_readings[day].append(value)
+        elif canonical.metric == "resting_heart_rate":
+            resting_hr_readings[day].append(value)
+        elif canonical.metric == "hrv_ms":
+            hrv_readings[day].append(value)
+        elif canonical.metric == "weight_kg":
+            prior = weight_latest.get(day)
+            try:
+                if prior is None or obs.when > prior[0]:
+                    weight_latest[day] = (obs.when, value)
+            except TypeError as exc:  # one reading with a UTC offset and one without cannot be ordered
+                print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
+                skipped += 1
+        elif canonical.metric == "workout_minutes":
+            exercise_minutes[day] += value
+            summed_by_origin[("workout_minutes", day, canonical.source)] += value
+        elif canonical.metric == "sleep_hours":
+            assert obs.seconds is not None
+            sleep_seconds[day] += obs.seconds
+            summed_by_origin[("sleep_hours", day, canonical.source)] += obs.seconds
 
     all_days = (
         set(step_sum)
@@ -673,7 +864,9 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     # One observation per (metric, day, origin) for the summed metrics, at the noon day-level placeholder, so
     # the daily projection resolves between origins instead of being handed one added-up total. Every
     # day of these metrics is covered here, so init_db skips their day rows (skip_metrics) and nothing is
-    # counted twice. A single origin's value is rounded exactly as the day row above rounds it.
+    # counted twice. A single origin's value is rounded exactly as the day row above rounds it. The totals are
+    # made only of observations the contract accepted; the measurements table has no column for the canonical
+    # source_record_id, timezone or quality, so those stay on `canonical_records`.
     raw_measurements: list[dict[str, Any]] = []
     for (metric, day, origin), total in sorted(
         summed_by_origin.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")
@@ -693,6 +886,7 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
         skipped=skipped,
         raw_measurements=raw_measurements,
         unsupported_types=dict(unsupported_types),
+        canonical_records=batch.records,
     )
 
 
