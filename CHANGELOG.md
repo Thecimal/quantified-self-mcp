@@ -7,6 +7,24 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-11-29
+
+### Added
+
+- **Google Fit Takeout import adapter (`--source google-fit`)** — imports Google Fit exports from Google Takeout (`.zip`, extracted `Takeout/Fit/` directory, `Daily activity metrics.csv`, `All Data/*.json`, or `All Sessions/*.json`), mapping `steps`, `heart_rate`, `weight_kg`, `sleep_hours`, `workout_minutes`, and `water_ml` with `source="Google Fit"` provenance. When both granular JSON files and `Daily activity metrics.csv` are present, the daily CSV only backfills uncovered days/metrics to avoid double-counting.
+- **Permission-boundary evaluation layer in `eval/agent/`** — added deterministic offline `permission` scoring (`eval/agent/permissions.py`) classifying all 20 MCP tools (`refuses` / `redacts_values` / `redacts_rows` / `excludes`), 21 permission scenarios (`eval/agent/scenarios/permission.yaml`), negative leak tests, and `--strict` coverage enforcement (`tests/test_agent_permission_eval.py`).
+- **Canonical ingestion contract for Health Connect imports** — `adapt_health_connect` now maps supported records (steps, heart rate, resting heart rate, HRV, weight, exercise sessions, sleep sessions and stages) to canonical observations and validates them through `ingest.normalize_batch` before aggregation, returning validated `AdaptedImport.canonical_records` with `metadata.dataOrigin` provenance, original UTC offsets, and `metadata.id` source record IDs, and rejecting out-of-bounds individual readings prior to daily rollups (`tests/test_health_connect_canonical.py`).
+
+### Fixed
+
+- **Private-only-day metadata leaks under `HEALTH_PRIVATE_FIELDS`** — `export_health_data_csv` no longer emits all-blank rows or counts days that only hold private metrics, and `get_import_status` / `get_data_status.latest_import` now return `null` for the four `coverage_*` span fields when any metric is private (`tests/test_permission_regressions.py`).
+- **`python -m pytest` invoking `server.main()`** — `server.main()` now ignores `sys.argv` when `argv[0]` points inside the `pytest` package (not only launchers named `pytest*`), preventing `ArgumentParser` failures in `tests/test_http_transport_exposure.py`.
+
+### Changed
+
+- **Clarified local privacy & cloud LLM wording** — updated `README.md` and `docs/clients/android-health-connect.md` to explain local SQLite storage versus data sent to cloud LLM providers via tool calls, and documented Google Fit Takeout in `docs/importing.md` (plus a Community & Discussions link in the `README.md` top navbar).
+- **Dev dependency updates** — updated `mypy>=2.4.1` and `types-pyyaml>=6.0.12.20261122` in `requirements-dev.txt`.
+
 ## [0.8.2] - 2026-11-22
 
 ### Changed
