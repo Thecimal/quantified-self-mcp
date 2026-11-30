@@ -28,7 +28,10 @@ Currently supported:
   types are mapped; anything else in the export (blood pressure, ECG,
   mindful minutes, dozens of others) is silently ignored. There's no
   HealthKit identifier for mood, so that column is never populated by
-  this adapter — log it separately with log_daily_metric.
+  this adapter — log it separately with log_daily_metric. This adapter emits the canonical ingestion
+  contract (ingest.py): each mapped record becomes a validated observation
+  (AdaptedImport.canonical_records), and the daily aggregates are computed from the ones the
+  contract accepted.
 - "health-connect" — reads Health Connect's public record JSON shape
   (a JSON array of records, or {"records": [...]}), each with a
   "recordType" key and that record type's own documented fields, as
@@ -39,16 +42,21 @@ Currently supported:
   are mapped. This adapter emits the canonical ingestion contract (ingest.py):
   every record becomes validated observations (AdaptedImport.canonical_records),
   and the daily aggregates are computed from the ones the contract accepted.
-  The other adapters still use the legacy path alone.
 - "whoop" — JSON saved from the WHOOP Developer API (v2): sleep, recovery and workout records,
   each kept as its own observation with source "WHOOP". This is NOT the CSV that WHOOP's app
   exports, whose column headers are not documented and aren't parsed here. See adapt_whoop
   for exactly what is read.
+
+Canonical ingestion contract (ingest.py): "apple-health" and "health-connect" emit validated
+observations (AdaptedImport.canonical_records) and aggregate only what the contract accepted. Still on the
+legacy path, with their own parsing and bounds checks and no canonical_records: "google-fit", "whoop",
+"oura" and init_db.py's own CSV reader.
 """
 
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
 import json
 import math
@@ -99,8 +107,9 @@ class AdaptedImport(NamedTuple):
     unsupported_types: dict[str, int] = {}
     # The observations an adapter that emits the canonical ingestion contract (ingest.py) had validated:
     # metric, naive local timestamp, canonical value and unit, plus source, timezone and source_record_id where
-    # the provider supplies them. Health Connect fills it; the other adapters still leave it empty and use the
-    # legacy rows/raw_measurements path alone. The measurements table has no column for source_record_id,
+    # the provider supplies them. Health Connect and Apple Health fill it; the other adapters (Google Fit, WHOOP,
+    # Oura) still leave it empty and use the legacy rows/raw_measurements path alone. The measurements table
+    # has no column for source_record_id,
     # timezone or quality, so they are carried here, not stored.
     canonical_records: list[CanonicalRecord] = []
 
@@ -181,6 +190,67 @@ def _parse_apple_datetime(raw: str) -> datetime:
         raise RowError(f"unparseable Apple Health datetime {raw!r}") from exc
 
 
+# The metadata entry in which a third-party app stores its own id for a sample it wrote to HealthKit. Apple's own
+# records (watch steps, heart rate, ...) carry no id in export.xml, so for those nothing is derived or invented.
+_APPLE_RECORD_ID_KEY = "HKExternalUUID"
+
+# Observations are validated and folded into the daily aggregates in batches of this many records, so a
+# multi-hundred-MB export is not held twice over in memory while it is being parsed.
+_APPLE_BATCH_SIZE = 20_000
+
+
+def _apple_timezone(when: datetime) -> str | None:
+    """The original UTC offset an Apple Health timestamp was written in, in the form ingest.py accepts ("UTC",
+    "-05:00"), or None when the contract cannot hold it (not a whole number of minutes, or beyond +/-14:00): it
+    is left out, never rounded to a different offset."""
+    offset = when.utcoffset()
+    if offset is None:
+        return None
+    seconds = int(offset.total_seconds())
+    if seconds % 60 or abs(seconds) > 14 * 3600:
+        return None
+    if seconds == 0:
+        return "UTC"
+    hours, minutes = divmod(abs(seconds) // 60, 60)
+    return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
+
+
+def _apple_record_identity(
+    elem: ET.Element, rtype: str, source_name: str | None
+) -> tuple[tuple[str, str | None, str] | None, str | None, tuple[Any, ...]]:
+    """(id key, source_record_id, content) of one Record element.
+
+    The id comes only from the record's own HKExternalUUID metadata entry, and only when it is unambiguous (one
+    non-blank value): nothing is derived from values or timestamps. The key scopes the id to the record type and
+    sourceName, since an app's ids are only meaningful among its own records. `content` is everything the record
+    says, so the same record exported twice can be told from one whose content changed under the same id."""
+    entries = elem.findall("MetadataEntry")
+    values = {(m.get("value") or "").strip() for m in entries if m.get("key") == _APPLE_RECORD_ID_KEY}
+    values.discard("")
+    content = (
+        tuple(sorted(elem.attrib.items())),
+        tuple(sorted((m.get("key") or "", m.get("value") or "") for m in entries)),
+    )
+    if len(values) != 1:
+        return None, None, content
+    record_id = next(iter(values))
+    source = (source_name or "").strip() or None
+    source_record_id: str | None = f"{source}/{rtype}:{record_id}" if source else f"{rtype}:{record_id}"
+    if source_record_id is not None and len(source_record_id) > MAX_TEXT_LENGTH:
+        source_record_id = None
+    return (rtype, source, record_id), source_record_id, content
+
+
+class _AppleObservation(NamedTuple):
+    raw: dict[str, Any]  # CanonicalRecord-shaped; nothing reaches an aggregate or the database without ingest's verdict
+    what: str  # how a rejection is reported on stderr, e.g. "HKQuantityTypeIdentifierStepCount record"
+    day: str  # the local calendar day the observation is attributed to
+    when: datetime  # the instant as parsed (a day's weight is its latest reading)
+    stored_unit: str | None  # the unit the stored raw row carries (quantity records; unused for sleep)
+    seconds: float | None = None  # sleep only: the exact interval length, so a day is still summed in seconds
+    id_key: tuple[str, str | None, str] | None = None  # (type, sourceName, HKExternalUUID) when the record has one
+
+
 def adapt_apple_health(path: Path) -> AdaptedImport:
     """Stream-parse an Apple Health export.xml (potentially hundreds of MB
     — hence iterparse rather than loading a full tree) and aggregate the
@@ -205,6 +275,27 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
       observation per source and day, stamped with the records' own
       sourceName, at the noon day-level placeholder): two sources that
       recorded the same night overlap, so they are never added together
+
+    Every mapped record is first turned into one canonical observation (a mapped quantity record, or one asleep
+    sleep interval) and validated by ingest.normalize_batch, the ingestion contract: a metric, a naive local
+    timestamp, a finite value inside the metric's bounds, the canonical unit. Weight (lb) and water (L) are converted
+    to the canonical unit here, before validation; any other unit that is not the metric's canonical one is rejected,
+    not guessed at. An observation the contract rejects is reported on stderr and counted in `skipped`, and it never
+    reaches an aggregate; the rest of the import carries on. The aggregates above, the stored raw observations and
+    the sleep day totals are made of the accepted observations only, which are also returned as `canonical_records`:
+    each with its source (sourceName, None when absent: nothing is invented), the offset the record's own timestamp
+    was written in (the contract can only hold whole-minute offsets up to +/-14:00; any other is left out) and, only
+    when the record carries an HKExternalUUID metadata entry, a source_record_id built from it (Apple's own records
+    have none in export.xml, so they get None).
+
+    Days are the user's local calendar days, taken from the record's own offset as always: the timestamp the
+    contract sees is that local wall-clock time, with the offset in `timezone`.
+
+    A record with a source_record_id that appears more than once is counted once if the copies are identical (the
+    same record exported twice); if the content differs under one id (a record edited between exports) both are
+    kept, with a warning on stderr, since which version is right cannot be told from the file, and their canonical
+    records carry no source_record_id, as it no longer names one record. Records without an HKExternalUUID are never
+    deduplicated: equal values at equal times are not enough to say two records are one.
     """
     step_sum: dict[str, float] = defaultdict(float)
     exercise_sum: dict[str, float] = defaultdict(float)
@@ -213,11 +304,78 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
     heart_rate_readings: dict[str, list[float]] = defaultdict(list)
     hrv_readings: dict[str, list[float]] = defaultdict(list)
     weight_latest: dict[str, tuple[datetime, float]] = {}
-    sleep_seconds: dict[str, float] = defaultdict(float)
     sleep_seconds_by_source: dict[tuple[str, str | None], float] = defaultdict(float)
+    sleep_positions: dict[tuple[str, str | None], list[int]] = defaultdict(list)  # (day, source) -> canonical indexes
+    canonical_records: list[CanonicalRecord] = []
+    id_positions: dict[tuple[str, str | None, str], list[int]] = defaultdict(list)
+    seen_ids: dict[tuple[str, str | None, str], tuple[Any, ...]] = {}  # id key -> the record's content, as first seen
+    conflicting_ids: set[tuple[str, str | None, str]] = set()
     raw_measurements: list[dict[str, Any]] = []
     unsupported_types: defaultdict[str, int] = defaultdict(int)
+    pending: list[_AppleObservation] = []
     skipped = 0
+
+    def flush() -> None:
+        """Validate the pending observations through the ingestion contract and fold only the accepted ones
+        into the aggregates, the stored raw observations and the canonical records."""
+        nonlocal skipped
+        if not pending:
+            return
+        batch = normalize_batch(obs.raw for obs in pending)
+        rejected = dict(batch.rejected)
+        for position, reason in batch.rejected:
+            print(f"Skipping a record in {path}: {pending[position].what}: {reason}", file=sys.stderr)
+        skipped += len(rejected)
+        accepted = [obs for position, obs in enumerate(pending) if position not in rejected]
+        for obs, canonical in zip(accepted, batch.records, strict=True):
+            index = len(canonical_records)
+            canonical_records.append(canonical)
+            if obs.id_key is not None:
+                id_positions[obs.id_key].append(index)
+            day, value, metric = obs.day, canonical.value, canonical.metric
+            if metric == "sleep_hours":
+                assert obs.seconds is not None
+                sleep_seconds_by_source[(day, canonical.source)] += obs.seconds
+                sleep_positions[(day, canonical.source)].append(index)
+                continue
+            if metric == "steps":
+                step_sum[day] += value
+            elif metric == "resting_heart_rate":
+                resting_hr_readings[day].append(value)
+            elif metric == "heart_rate":
+                heart_rate_readings[day].append(value)
+            elif metric == "hrv_ms":
+                hrv_readings[day].append(value)
+            elif metric == "weight_kg":
+                prior = weight_latest.get(day)
+                if prior is None or obs.when > prior[0]:
+                    weight_latest[day] = (obs.when, value)
+            elif metric == "workout_minutes":
+                exercise_sum[day] += value
+            elif metric == "water_ml":
+                water_sum[day] += value
+            # Recorded in the metric's canonical unit (kg / ml), exactly as aggregated above: daily_metrics is
+            # projected from these rows, so a raw lb or L value stored under weight_kg / water_ml would be
+            # summed or reported as if it were already kg / ml.
+            #
+            # The timestamp is naive local wall-clock time (the contract's form), deliberately not UTC-shifted:
+            # `when` carries Apple's own UTC offset (from the "%z" in _APPLE_DATETIME_FORMAT), but every other
+            # timestamp this project writes to `measurements` -- CSV rows and the noon-placeholder rows
+            # measurement_rows_from_daily produces -- is naive local time, and db/aggregation.py buckets a day
+            # with plain SQLite `date(timestamp)`. SQLite's date() normalizes an offset-aware string to UTC
+            # before taking the date part (date('2026-01-15T23:30:00-08:00') == '2026-01-16'), so keeping the
+            # offset here would bucket any evening/night record under the *next* UTC day, disagreeing with `day`
+            # above and with what the user's device shows. The offset itself survives in `canonical.timezone`.
+            raw_measurements.append(
+                {
+                    "timestamp": canonical.timestamp,
+                    "metric": metric,
+                    "value": value,
+                    "unit": obs.stored_unit,
+                    "source": canonical.source,
+                }
+            )
+        pending.clear()
 
     for _, elem in ET.iterparse(str(path), events=("end",)):
         if elem.tag != "Record":
@@ -236,10 +394,8 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                 unit = (elem.get("unit") or "").strip().lower()
                 col = APPLE_HEALTH_QUANTITY_IDENTIFIERS[rtype]
                 source_name = elem.get("sourceName")
-                # Normalise to the metric's canonical unit and validate BEFORE
-                # anything is accumulated, so the daily row and the raw
-                # observation (which is what daily_metrics is projected from)
-                # always agree and an invalid reading reaches neither.
+                # Convert to the metric's canonical unit here (the adapter's job; the contract rejects a unit
+                # that needs a conversion). Any other unit is handed to the contract as the record states it.
                 stored_unit = elem.get("unit")
                 if col == "weight_kg":
                     if unit in _LB_UNITS:
@@ -251,52 +407,36 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                         stored_unit = "ml"
                     elif unit not in _ML_UNITS:
                         raise RowError(f"{what} has unsupported volume unit {unit!r} (expected mL or L)")
-                _check_observation_bounds(col, value, what)
-                if col == "steps":
-                    step_sum[day] += value
-                elif col == "resting_heart_rate":
-                    resting_hr_readings[day].append(value)
-                elif col == "heart_rate":
-                    heart_rate_readings[day].append(value)
-                elif col == "hrv_ms":
-                    hrv_readings[day].append(value)
-                elif col == "weight_kg":
-                    prior = weight_latest.get(day)
-                    if prior is None or when > prior[0]:
-                        weight_latest[day] = (when, value)
-                elif col == "workout_minutes":
-                    exercise_sum[day] += value
-                elif col == "water_ml":
-                    water_sum[day] += value
-                # Recorded in the metric's canonical unit (kg / ml), exactly as
-                # aggregated above: daily_metrics is projected from these rows,
-                # so a raw lb or L value stored under weight_kg / water_ml would
-                # be summed or reported as if it were already kg / ml.
-                #
-                # tzinfo is dropped here deliberately: `when` carries
-                # Apple's own UTC offset (from the "%z" in
-                # _APPLE_DATETIME_FORMAT), but every other timestamp this
-                # project writes to `measurements` — CSV rows and the
-                # noon-placeholder rows measurement_rows_from_daily
-                # produces — is naive local wall-clock time, and
-                # db/aggregation.py buckets a day with plain SQLite
-                # `date(timestamp)`. SQLite's date() normalizes an
-                # offset-aware string to UTC before taking the date part
-                # (confirmed: date('2026-01-15T23:30:00-08:00') ==
-                # '2026-01-16'), so keeping the offset here would silently
-                # bucket any evening/night record into daily_metrics under
-                # the *next* UTC day — disagreeing with both `day` above
-                # (used for this same adapter's own `rows`/--report
-                # output) and with what the user's device shows. Stripping
-                # tzinfo keeps the wall-clock date the source reported.
-                raw_measurements.append(
-                    {
-                        "timestamp": when.replace(tzinfo=None).isoformat(),
-                        "metric": col,
-                        "value": value,
-                        "unit": stored_unit,
-                        "source": source_name,
-                    }
+                id_key, source_record_id, content = _apple_record_identity(elem, rtype, source_name)
+                if id_key is not None:
+                    if id_key not in seen_ids:
+                        seen_ids[id_key] = content
+                    elif seen_ids[id_key] == content:
+                        continue  # the same record exported twice
+                    else:
+                        conflicting_ids.add(id_key)
+                        print(
+                            f"Warning: {path} has {rtype} id {id_key[2]!r} more than once with different "
+                            "content; keeping both.",
+                            file=sys.stderr,
+                        )
+                pending.append(
+                    _AppleObservation(
+                        raw={
+                            "metric": col,
+                            "timestamp": when.replace(tzinfo=None).isoformat(),
+                            "value": value,
+                            "unit": stored_unit,
+                            "source": source_name,
+                            "source_record_id": source_record_id,
+                            "timezone": _apple_timezone(when),
+                        },
+                        what=what,
+                        day=day,
+                        when=when,
+                        stored_unit=stored_unit,
+                        id_key=id_key,
+                    )
                 )
             elif rtype == "HKCategoryTypeIdentifierSleepAnalysis" and elem.get("value") in _SLEEP_ASLEEP_VALUES:
                 start_raw, end_raw = elem.get("startDate"), elem.get("endDate")
@@ -307,9 +447,39 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                 if end_dt < start_dt:
                     raise RowError("sleep record ends before it starts")
                 asleep = (end_dt - start_dt).total_seconds()
-                sleep_day = start_dt.date().isoformat()
-                sleep_seconds[sleep_day] += asleep
-                sleep_seconds_by_source[(sleep_day, elem.get("sourceName"))] += asleep
+                source_name = elem.get("sourceName")
+                id_key, source_record_id, content = _apple_record_identity(elem, rtype, source_name)
+                if id_key is not None:
+                    if id_key not in seen_ids:
+                        seen_ids[id_key] = content
+                    elif seen_ids[id_key] == content:
+                        continue  # the same record exported twice
+                    else:
+                        conflicting_ids.add(id_key)
+                        print(
+                            f"Warning: {path} has {rtype} id {id_key[2]!r} more than once with different "
+                            "content; keeping both.",
+                            file=sys.stderr,
+                        )
+                pending.append(
+                    _AppleObservation(
+                        raw={
+                            "metric": "sleep_hours",
+                            "timestamp": start_dt.replace(tzinfo=None).isoformat(),
+                            "value": asleep / 3600,
+                            "unit": "h",
+                            "source": source_name,
+                            "source_record_id": source_record_id,
+                            "timezone": _apple_timezone(start_dt),
+                        },
+                        what=f"sleep record for {source_name or 'unknown source'} on {start_dt.date().isoformat()}",
+                        day=start_dt.date().isoformat(),
+                        when=start_dt,
+                        stored_unit=None,
+                        seconds=asleep,
+                        id_key=id_key,
+                    )
+                )
             elif rtype and rtype != "HKCategoryTypeIdentifierSleepAnalysis":
                 # A record type (or a Sleep record whose value isn't one
                 # of _SLEEP_ASLEEP_VALUES, e.g. InBed/Awake) this adapter
@@ -322,12 +492,18 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
             skipped += 1
         finally:
             elem.clear()
+        if len(pending) >= _APPLE_BATCH_SIZE:
+            flush()
+    flush()
 
     valid_sleep_by_day: dict[str, list[float]] = defaultdict(list)
+    dropped_sleep: set[int] = set()
     # Sleep is stored like the quantity records: one observation per source, under the sourceName its records
     # carry (a record with none keeps None and is stamped with the importer's name on import, as for any other
     # metric), so the daily projection resolves between sources instead of being handed one added-up total.
     # The day total stays at the noon placeholder, so the day each interval is filed under does not change.
+    # A source's day total beyond the metric's bounds (more than 24 h) is skipped as a whole, and the
+    # observations it was made of leave the canonical records with it.
     for (day, source_name), seconds in sorted(
         sleep_seconds_by_source.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")
     ):
@@ -347,6 +523,13 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
         except RowError as exc:
             print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
             skipped += 1
+            dropped_sleep.update(sleep_positions[(day, source_name)])
+
+    # An id shared by two versions of a record does not identify either of them.
+    for id_key in conflicting_ids:
+        for index in id_positions.get(id_key, []):
+            canonical_records[index] = dataclasses.replace(canonical_records[index], source_record_id=None)
+    kept_records = [record for index, record in enumerate(canonical_records) if index not in dropped_sleep]
 
     all_days = (
         set(step_sum)
@@ -403,6 +586,7 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
         skipped=skipped,
         raw_measurements=raw_measurements,
         unsupported_types=dict(unsupported_types),
+        canonical_records=kept_records,
     )
 
 
