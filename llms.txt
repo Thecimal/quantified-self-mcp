@@ -1,10 +1,10 @@
 # Quantified Self MCP
 
-Quantified Self MCP is a privacy-first Model Context Protocol server.
+Quantified Self MCP is a local-first Model Context Protocol server for personal health exports (Apple Health, Oura, Health Connect, Google Fit, WHOOP v2 JSON, CSV).
 
 ## Purpose
 
-It allows AI assistants and MCP-compatible clients to query personal health stored locally.
+It stores health exports in local SQLite and lets MCP-compatible AI assistants (local models via LM Studio/Ollama, or cloud clients like Claude Desktop/Cursor with field-level redaction) query metrics, device provenance, and data-quality caveats.
 
 ## Technology
 

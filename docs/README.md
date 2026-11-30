@@ -4,7 +4,7 @@ Comprehensive guides and technical references for Quantified Self MCP.
 
 ## Guides
 
-* **[Importing Health Data](importing.md)**: Importing CSVs, Apple Health XML exports, WHOOP Developer API JSON, and Android Health Connect records.
+* **[Importing Health Data](importing.md)**: Importing CSVs, Apple Health (`.zip` / `export.xml`), Oura Ring API (v2) JSON, Android Health Connect, Google Fit Takeout, and WHOOP Developer API (v2) JSON.
 * **[Tool Reference](tools.md)**: Full catalog of all 20 MCP tools and resources across data access, measurements, workouts, and analytics.
 
 ## MCP Client Setup

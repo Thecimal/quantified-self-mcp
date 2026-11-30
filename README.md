@@ -2,9 +2,9 @@
 
 # Quantified Self MCP
 
-**Your health data. Your AI. Your machine.**
+**Local SQLite health storage, Python analytics, and an MCP server — with source provenance and data-quality caveats.**
 
-A privacy-first, local Model Context Protocol (MCP) server that connects AI assistants to your personal health history — with **statistical evidence, provenance, and granular privacy** built in.
+A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
 
 <!-- mcp-name: io.github.Thecimal/quantified-self-mcp -->
 
@@ -24,13 +24,13 @@ A privacy-first, local Model Context Protocol (MCP) server that connects AI assi
   <a href="#-instant-client-setup"><b>⚡ Instant Client Setup</b></a> •
   <a href="#-quick-start"><b>🚀 Quick Start</b></a> •
   <a href="#-why-quantified-self-mcp"><b>💡 Why This?</b></a> •
-  <a href="#-evidence--provenance-engine"><b>🔎 Evidence Engine</b></a> •
+  <a href="#-data-quality-caveats--provenance"><b>🔎 Data-Quality Checks</b></a> •
   <a href="#-supported-data--integrations"><b>📊 Supported Data</b></a> •
   <a href="https://github.com/Thecimal/quantified-self-mcp/discussions"><b>💬 Community & Discussions</b></a> •
   <a href="docs/"><b>📚 Documentation</b></a>
 </p>
 
-<img width="1536" height="1024" alt="Quantified Self MCP Hero" src="https://github.com/user-attachments/assets/447e8018-b56f-4dfb-bfa9-909e9ad0de6f" />
+<img width="1200" height="420" alt="Quantified Self MCP Architecture" src="https://raw.githubusercontent.com/Thecimal/quantified-self-mcp/main/docs/assets/banner.svg" />
 
 </div>
 
@@ -112,12 +112,12 @@ Quantified Self MCP automatically creates and manages a local SQLite database (`
 quantified-self-init-db --demo
 
 # Or import your own wearable exports:
-quantified-self-init-db export.xml                # Apple Health
-quantified-self-init-db whoop.json --source whoop # WHOOP Developer API (v2)
-quantified-self-init-db oura.json --source oura   # Oura Ring API (v2)
+quantified-self-init-db export.zip                 # Apple Health (.zip or export.xml)
+quantified-self-init-db oura.json --source oura    # Oura Ring API (v2)
 quantified-self-init-db health_connect_export.json --source health-connect # Android Health Connect
 quantified-self-init-db takeout-fit.zip --source google-fit # Google Fit (Google Takeout)
-quantified-self-init-db your-health-data.csv      # CSV
+quantified-self-init-db whoop.json --source whoop  # WHOOP Developer API (v2, synthetic-tested)
+quantified-self-init-db your-health-data.csv       # CSV
 ```
 
 ### 3. Verify Setup
@@ -147,51 +147,51 @@ Most health apps either trap your data in a closed cloud dashboard or feed raw n
 
 | Feature | Standard Health Dashboards | Naive LLM Prompts | Quantified Self MCP |
 | :--- | :---: | :---: | :---: |
-| **Data Ownership** | ❌ Locked in Cloud | ⚠️ Uploaded to 3rd-party | ✅ **100% Local SQLite** |
+| **Data Ownership** | ❌ Locked in Cloud | ⚠️ Raw exports pasted to cloud | ✅ **Local SQLite (`health.db`)** |
 | **Privacy Redaction** | ❌ All or nothing | ❌ Raw data dumped | ✅ **Granular Field Exclusion** |
-| **Statistical Claims** | ⚠️ Uncalibrated percentages | ❌ Hallucinated correlations | ✅ **ClaimEvidence & Caveats** |
-| **Provenance Tracking** | ❌ Opaque | ❌ None | ✅ **Multi-source origin stamps** |
+| **Data-Quality Checks** | ⚠️ Uncalibrated percentages | ❌ Hallucinated correlations | ✅ **Sample, Gap & Source Caveats** |
+| **Provenance Tracking** | ❌ Opaque | ❌ None | ✅ **Per-device origin resolution** |
 | **Atomic Snapshots** | ⚠️ Manual exports | ❌ None | ✅ **WAL-safe backup/restore** |
 
-### 🔒 Local Storage & Privacy Controls
-Your database and MCP server run locally in SQLite with no proprietary health cloud or telemetry. Note that if you connect a cloud assistant (like Claude Desktop), the specific metrics returned by tool calls are sent to that LLM provider — for end-to-end local privacy, pair it with local models via **LM Studio** or **Ollama**.
+### 🔒 Local Storage vs. Where Inference Runs
+Your database and MCP server run locally in SQLite with no proprietary health cloud or telemetry. **Local storage is not local inference:** if you connect a cloud assistant (like Claude Desktop or Cursor), the JSON returned by tool calls goes to that LLM provider. For end-to-end local privacy, pair the server with a local model via **LM Studio** or **Ollama**.
 
-You can also redact specific sensitive metrics from being exposed to the AI:
+You can also redact specific sensitive metrics from being exposed to any AI client:
 ```bash
 export HEALTH_PRIVATE_FIELDS=weight_kg,mood
 ```
-*Private fields remain safely stored in SQLite for your own records, but are blocked from all AI queries and analytics.*
+*Private fields remain stored in SQLite for your own records, but are blocked from all AI queries and analytics.*
 
 ---
 
-## 🔎 Evidence & Provenance Engine
+## 🔎 Data-Quality Caveats & Provenance
 
-When an AI analyzes your health, **a number without context is dangerous**.
+When an AI summarizes your personal health logs, **a percentage without coverage context is easy to misread**.
 
-If an LLM sees a 24% drop in HRV, did it come from 30 continuous days of wearable data, or just 4 sparse readings with a week-long gap?
+If an LLM sees a 24% drop in HRV, did it come from 30 continuous days of wearable data, or 14 sparse readings with a 5-day gap or a mid-month device switch?
 
-Quantified Self MCP solves this with an integrated **ClaimEvidence Engine**:
+Quantified Self MCP runs deterministic N=1 data-quality checks in Python (`qs_evidence/registry.yaml`) alongside every analytical result:
 
 ```text
 Analysis Result
      ↓
 claim: ClaimEvidence
      ├── evidence   → Raw coverage observed (days logged, max gap, freshness)
-     ├── profile    → Dimension assessment (sample size, temporal span, missingness)
-     └── decision   → Authoritative claim tier:
+     ├── profile    → Dimension checks (sample size, temporal spread, missingness, provenance)
+     └── decision   → Claim tier + mandatory caveats (must_state):
                       [ insufficient | suggestive | detectable_not_meaningful | supported ]
-                      + specific mandatory caveats (must_state)
 ```
 
-### Example: Naive vs. Evidence-Backed AI Response
+### Example: Naive vs. Caveated AI Response
 
-* **Without Evidence Engine (Naive LLM)**:
+* **Without Caveats (Naive LLM)**:
   > *"Your HRV dropped 24% over the last month. You may be overtraining."*
 
-* **With Quantified Self MCP Evidence**:
-  > *"Your HRV decreased 24% over the last 30 days — but HRV was only logged on 71% of those days with a 5-day recording gap, so this is flagged as suggestive rather than a confirmed trend. (Source: Apple Watch)."*
+* **With Quantified Self MCP Caveats**:
+  > *"Your HRV decreased 24% over the last 30 days — though HRV was logged on 71% of days with a 5-day gap, so this is capped at `suggestive` rather than `supported`. (Source: Apple Watch)."*
 
-Every analytical tool (`calculate_metric_trend`, `explain_metric_change`, `detect_metric_anomalies`) returns explicit claim tiers alongside mandatory disclosures.
+> [!NOTE]
+> The cutoffs in [`qs_evidence/registry.yaml`](qs_evidence/registry.yaml) are conservative engineering heuristics (not clinical criteria). Today, trends, comparisons, correlations, and anomalies cap at `suggestive` (`practical_not_evaluated`) until practical effect-size checking is implemented; only `baseline` can reach `supported`. See [Evidence Thresholds & Claim Tiers](docs/tools.md#evidence-thresholds--claim-tiers) for the exact numbers.
 
 ---
 
@@ -276,7 +276,7 @@ quantified-self-doctor
 Deep-dive documentation and technical specs:
 
 * **[Complete Tool Catalog (20 Tools)](docs/tools.md)**
-* **[Data Import Guide (Apple Health, WHOOP, CSV)](docs/importing.md)**
+* **[Data Import Guide (Apple Health, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)**
 * **[Client Setup Guides](docs/clients/)**
 * **[Security & Threat Model](SECURITY.md)**
 * **[Contribution Guidelines](CONTRIBUTING.md)**
@@ -287,10 +287,10 @@ Deep-dive documentation and technical specs:
 ## 🤝 Contributing
 
 Contributions are warmly welcomed! We are actively looking for contributions in:
-- New wearable & app adapters (Garmin, Oura, Fitbit)
-- Specialized analytical & correlation tools
-- Evidence engine calibration
-- New MCP client integrations
+- New wearable & app adapters (Garmin, Fitbit)
+- Real-account validation & fixtures for the WHOOP v2 adapter
+- Practical effect-size / minimum-detectable-change evaluators
+- Automated local sync recipes (iOS Shortcuts, background collectors)
 
 Please review [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a pull request.
 

@@ -3,8 +3,8 @@
 Quantified Self MCP exposes **20 tools** and **2 resources** over stdio.
 
 All tools enforce strict input validation and privacy protections (`HEALTH_PRIVATE_FIELDS`). The analytics tools
-return structured evidence (sample size, coverage, `data_health`) and, where they draw a conclusion, a `claim`
-whose decision limits how strongly it may be stated.
+return raw coverage details (sample size, gaps, `data_health`) alongside a `claim` block that flags weak or
+sparse data so the AI assistant does not overstate noisy patterns.
 
 ---
 
@@ -82,3 +82,19 @@ whose decision limits how strongly it may be stated.
 
 * `health://metrics/schema`: each metric's name, valid range and label, and whether it is configured as private.
 * `health://day/{date}`: Full daily metric snapshot for a given `YYYY-MM-DD`.
+
+---
+
+## Evidence Thresholds & Claim Tiers
+
+Analytics tools classify each conclusion into one of four tiers (`insufficient`, `suggestive`, `detectable_not_meaningful`, `supported`) using the conservative heuristic rules in [`qs_evidence/registry.yaml`](../qs_evidence/registry.yaml) and the evaluators in [`qs_evidence/`](../qs_evidence/):
+
+| Analysis | Hard minimums (below = `insufficient`) | Quality checks that cap at `suggestive` | Current ceiling |
+| :--- | :--- | :--- | :--- |
+| `trend` | `>= 14` points, `>= 21` day span | `< 60%` coverage, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, top-3 points `> 50%` influence, source switch | `suggestive` (`practical_not_evaluated`) |
+| `window_comparison` | `>= 7` points per window | `< 60%` coverage per window, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, top-3 points `> 50%` influence, source switch | `suggestive` (`practical_not_evaluated`) |
+| `correlation` | `>= 20` paired days | `< 60%` coverage, gap `> 5` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, source switch | `suggestive` (`practical_not_evaluated`) |
+| `anomaly` | `>= 28` baseline days | Gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, source switch | `suggestive` (`practical_not_evaluated`) |
+| `baseline` | `>= 28` baseline days | `< 60%` coverage, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, source switch | `supported` |
+
+These cutoffs are author-chosen rules of thumb (not clinically validated thresholds) meant to keep an LLM from turning sparse personal logs into confident claims. Note that `window_comparison`, `trend`, `correlation`, and `anomaly` currently cap at `suggestive` until a practical-significance / minimum-detectable-change evaluator is implemented.
