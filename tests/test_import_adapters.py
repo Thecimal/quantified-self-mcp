@@ -15,6 +15,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import json
+import zipfile
+
+import pytest
 
 from import_adapters import ADAPTERS, adapt_apple_health, adapt_health_connect, detect_adapter  # noqa: E402
 
@@ -355,3 +358,30 @@ def test_health_connect_accepts_bare_list_as_well_as_records_key(tmp_path):
 
 def test_health_connect_is_registered_in_adapters():
     assert ADAPTERS["health-connect"] is adapt_health_connect
+
+
+def test_apple_health_reads_export_xml_directly_from_zip(tmp_path):
+    xml_path = _write_export(
+        tmp_path,
+        """
+        <Record type="HKQuantityTypeIdentifierStepCount" unit="count" sourceName="Apple Watch"
+                startDate="2026-01-15 08:00:00 -0500" endDate="2026-01-15 08:05:00 -0500" value="450"/>
+        """,
+    )
+    zip_path = tmp_path / "export.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.write(xml_path, arcname="apple_health_export/export.xml")
+
+    assert detect_adapter(zip_path) == "apple-health"
+    result = adapt_apple_health(zip_path)
+    assert result.rows == [{"date": "2026-01-15", "steps": 450}]
+
+
+def test_apple_health_zip_without_export_xml_exits_cleanly(tmp_path):
+    zip_path = tmp_path / "other.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("notes.txt", "not an export")
+
+    assert detect_adapter(zip_path) == "csv"
+    with pytest.raises(SystemExit, match="no export.xml"):
+        adapt_apple_health(zip_path)

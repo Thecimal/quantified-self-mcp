@@ -495,7 +495,7 @@ def main() -> None:
         type=Path,
         nargs="?",
         default=None,
-        help="Path to the source export file (CSV or XML). Required unless --demo is passed.",
+        help="Path to the source export file (CSV, XML, or ZIP). Required unless --demo is passed.",
     )
     parser.add_argument(
         "--demo",
@@ -508,9 +508,9 @@ def main() -> None:
         default="auto",
         help=(
             "Which import format source_path is. 'auto' (default) guesses "
-            "from the file extension: .xml -> apple-health, anything else "
-            "-> csv. See import_adapters.py for what each non-csv adapter "
-            "supports."
+            "from the file extension (.xml or an Apple Health export.zip -> "
+            "apple-health, anything else -> csv). See import_adapters.py for "
+            "what each non-csv adapter supports."
         ),
     )
     parser.add_argument(

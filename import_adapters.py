@@ -55,6 +55,7 @@ legacy path, with their own parsing and bounds checks and no canonical_records: 
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import dataclasses
 import io
@@ -65,10 +66,10 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import IO, Any, NamedTuple
 
 from ingest import MAX_TEXT_LENGTH, CanonicalRecord, normalize_batch
 from metric_registry import metric_bounds
@@ -251,10 +252,42 @@ class _AppleObservation(NamedTuple):
     id_key: tuple[str, str | None, str] | None = None  # (type, sourceName, HKExternalUUID) when the record has one
 
 
+def _find_apple_health_zip_member(names: list[str]) -> str | None:
+    """Return the export.xml member inside an Apple Health export.zip, if present."""
+    candidates = [
+        n
+        for n in names
+        if not n.startswith("__MACOSX/") and (n.lower() == "export.xml" or n.lower().endswith("/export.xml"))
+    ]
+    for preferred in ("apple_health_export/export.xml", "export.xml"):
+        for name in candidates:
+            if name.lower() == preferred:
+                return name
+    return sorted(candidates)[0] if candidates else None
+
+
+@contextlib.contextmanager
+def _open_apple_health_xml(path: Path) -> Iterator[IO[bytes]]:
+    """Open an Apple Health export.xml directly or stream it from export.zip."""
+    if path.suffix.lower() == ".zip":
+        try:
+            with zipfile.ZipFile(path) as zf:
+                member = _find_apple_health_zip_member(zf.namelist())
+                if member is None:
+                    sys.exit(f"Error: {path} is a zip archive with no export.xml inside.")
+                with zf.open(member) as fh:
+                    yield fh
+        except zipfile.BadZipFile as exc:
+            sys.exit(f"Error: couldn't read {path} as Apple Health zip: {exc}")
+        return
+    with path.open("rb") as fh:
+        yield fh
+
+
 def adapt_apple_health(path: Path) -> AdaptedImport:
-    """Stream-parse an Apple Health export.xml (potentially hundreds of MB
-    — hence iterparse rather than loading a full tree) and aggregate the
-    mapped record types per calendar day:
+    """Stream-parse an Apple Health export.xml (or export.zip containing it —
+    potentially hundreds of MB, hence iterparse rather than loading a full
+    tree) and aggregate the mapped record types per calendar day:
 
     - steps, workout_minutes, water_ml: summed per day (workout_minutes
       sums HKQuantityTypeIdentifierAppleExerciseTime rather than Workout
@@ -377,124 +410,125 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
             )
         pending.clear()
 
-    for _, elem in ET.iterparse(str(path), events=("end",)):
-        if elem.tag != "Record":
-            continue
-        try:
-            rtype = elem.get("type")
-            if rtype in APPLE_HEALTH_QUANTITY_IDENTIFIERS:
-                start_raw = elem.get("startDate")
-                value_raw = elem.get("value")
-                if start_raw is None or value_raw is None:
-                    raise RowError(f"{rtype} record missing startDate or value")
-                when = _parse_apple_datetime(start_raw)
-                day = when.date().isoformat()
-                what = f"{rtype} record"
-                value = _finite_float(value_raw, what)
-                unit = (elem.get("unit") or "").strip().lower()
-                col = APPLE_HEALTH_QUANTITY_IDENTIFIERS[rtype]
-                source_name = elem.get("sourceName")
-                # Convert to the metric's canonical unit here (the adapter's job; the contract rejects a unit
-                # that needs a conversion). Any other unit is handed to the contract as the record states it.
-                stored_unit = elem.get("unit")
-                if col == "weight_kg":
-                    if unit in _LB_UNITS:
-                        stored_unit = "kg"
-                    value = _weight_to_kg(value, unit, what)
-                elif col == "water_ml":
-                    if unit in _LITER_UNITS:
-                        value *= 1000
-                        stored_unit = "ml"
-                    elif unit not in _ML_UNITS:
-                        raise RowError(f"{what} has unsupported volume unit {unit!r} (expected mL or L)")
-                id_key, source_record_id, content = _apple_record_identity(elem, rtype, source_name)
-                if id_key is not None:
-                    if id_key not in seen_ids:
-                        seen_ids[id_key] = content
-                    elif seen_ids[id_key] == content:
-                        continue  # the same record exported twice
-                    else:
-                        conflicting_ids.add(id_key)
-                        print(
-                            f"Warning: {path} has {rtype} id {id_key[2]!r} more than once with different "
-                            "content; keeping both.",
-                            file=sys.stderr,
+    with _open_apple_health_xml(path) as xml_stream:
+        for _, elem in ET.iterparse(xml_stream, events=("end",)):
+            if elem.tag != "Record":
+                continue
+            try:
+                rtype = elem.get("type")
+                if rtype in APPLE_HEALTH_QUANTITY_IDENTIFIERS:
+                    start_raw = elem.get("startDate")
+                    value_raw = elem.get("value")
+                    if start_raw is None or value_raw is None:
+                        raise RowError(f"{rtype} record missing startDate or value")
+                    when = _parse_apple_datetime(start_raw)
+                    day = when.date().isoformat()
+                    what = f"{rtype} record"
+                    value = _finite_float(value_raw, what)
+                    unit = (elem.get("unit") or "").strip().lower()
+                    col = APPLE_HEALTH_QUANTITY_IDENTIFIERS[rtype]
+                    source_name = elem.get("sourceName")
+                    # Convert to the metric's canonical unit here (the adapter's job; the contract rejects a unit
+                    # that needs a conversion). Any other unit is handed to the contract as the record states it.
+                    stored_unit = elem.get("unit")
+                    if col == "weight_kg":
+                        if unit in _LB_UNITS:
+                            stored_unit = "kg"
+                        value = _weight_to_kg(value, unit, what)
+                    elif col == "water_ml":
+                        if unit in _LITER_UNITS:
+                            value *= 1000
+                            stored_unit = "ml"
+                        elif unit not in _ML_UNITS:
+                            raise RowError(f"{what} has unsupported volume unit {unit!r} (expected mL or L)")
+                    id_key, source_record_id, content = _apple_record_identity(elem, rtype, source_name)
+                    if id_key is not None:
+                        if id_key not in seen_ids:
+                            seen_ids[id_key] = content
+                        elif seen_ids[id_key] == content:
+                            continue  # the same record exported twice
+                        else:
+                            conflicting_ids.add(id_key)
+                            print(
+                                f"Warning: {path} has {rtype} id {id_key[2]!r} more than once with different "
+                                "content; keeping both.",
+                                file=sys.stderr,
+                            )
+                    pending.append(
+                        _AppleObservation(
+                            raw={
+                                "metric": col,
+                                "timestamp": when.replace(tzinfo=None).isoformat(),
+                                "value": value,
+                                "unit": stored_unit,
+                                "source": source_name,
+                                "source_record_id": source_record_id,
+                                "timezone": _apple_timezone(when),
+                            },
+                            what=what,
+                            day=day,
+                            when=when,
+                            stored_unit=stored_unit,
+                            id_key=id_key,
                         )
-                pending.append(
-                    _AppleObservation(
-                        raw={
-                            "metric": col,
-                            "timestamp": when.replace(tzinfo=None).isoformat(),
-                            "value": value,
-                            "unit": stored_unit,
-                            "source": source_name,
-                            "source_record_id": source_record_id,
-                            "timezone": _apple_timezone(when),
-                        },
-                        what=what,
-                        day=day,
-                        when=when,
-                        stored_unit=stored_unit,
-                        id_key=id_key,
                     )
-                )
-            elif rtype == "HKCategoryTypeIdentifierSleepAnalysis" and elem.get("value") in _SLEEP_ASLEEP_VALUES:
-                start_raw, end_raw = elem.get("startDate"), elem.get("endDate")
-                if start_raw is None or end_raw is None:
-                    raise RowError("sleep record missing startDate or endDate")
-                start_dt = _parse_apple_datetime(start_raw)
-                end_dt = _parse_apple_datetime(end_raw)
-                if end_dt < start_dt:
-                    raise RowError("sleep record ends before it starts")
-                asleep = (end_dt - start_dt).total_seconds()
-                source_name = elem.get("sourceName")
-                id_key, source_record_id, content = _apple_record_identity(elem, rtype, source_name)
-                if id_key is not None:
-                    if id_key not in seen_ids:
-                        seen_ids[id_key] = content
-                    elif seen_ids[id_key] == content:
-                        continue  # the same record exported twice
-                    else:
-                        conflicting_ids.add(id_key)
-                        print(
-                            f"Warning: {path} has {rtype} id {id_key[2]!r} more than once with different "
-                            "content; keeping both.",
-                            file=sys.stderr,
+                elif rtype == "HKCategoryTypeIdentifierSleepAnalysis" and elem.get("value") in _SLEEP_ASLEEP_VALUES:
+                    start_raw, end_raw = elem.get("startDate"), elem.get("endDate")
+                    if start_raw is None or end_raw is None:
+                        raise RowError("sleep record missing startDate or endDate")
+                    start_dt = _parse_apple_datetime(start_raw)
+                    end_dt = _parse_apple_datetime(end_raw)
+                    if end_dt < start_dt:
+                        raise RowError("sleep record ends before it starts")
+                    asleep = (end_dt - start_dt).total_seconds()
+                    source_name = elem.get("sourceName")
+                    id_key, source_record_id, content = _apple_record_identity(elem, rtype, source_name)
+                    if id_key is not None:
+                        if id_key not in seen_ids:
+                            seen_ids[id_key] = content
+                        elif seen_ids[id_key] == content:
+                            continue  # the same record exported twice
+                        else:
+                            conflicting_ids.add(id_key)
+                            print(
+                                f"Warning: {path} has {rtype} id {id_key[2]!r} more than once with different "
+                                "content; keeping both.",
+                                file=sys.stderr,
+                            )
+                    pending.append(
+                        _AppleObservation(
+                            raw={
+                                "metric": "sleep_hours",
+                                "timestamp": start_dt.replace(tzinfo=None).isoformat(),
+                                "value": asleep / 3600,
+                                "unit": "h",
+                                "source": source_name,
+                                "source_record_id": source_record_id,
+                                "timezone": _apple_timezone(start_dt),
+                            },
+                            what=f"sleep record for {source_name or 'unknown source'} on {start_dt.date().isoformat()}",
+                            day=start_dt.date().isoformat(),
+                            when=start_dt,
+                            stored_unit=None,
+                            seconds=asleep,
+                            id_key=id_key,
                         )
-                pending.append(
-                    _AppleObservation(
-                        raw={
-                            "metric": "sleep_hours",
-                            "timestamp": start_dt.replace(tzinfo=None).isoformat(),
-                            "value": asleep / 3600,
-                            "unit": "h",
-                            "source": source_name,
-                            "source_record_id": source_record_id,
-                            "timezone": _apple_timezone(start_dt),
-                        },
-                        what=f"sleep record for {source_name or 'unknown source'} on {start_dt.date().isoformat()}",
-                        day=start_dt.date().isoformat(),
-                        when=start_dt,
-                        stored_unit=None,
-                        seconds=asleep,
-                        id_key=id_key,
                     )
-                )
-            elif rtype and rtype != "HKCategoryTypeIdentifierSleepAnalysis":
-                # A record type (or a Sleep record whose value isn't one
-                # of _SLEEP_ASLEEP_VALUES, e.g. InBed/Awake) this adapter
-                # doesn't map to a column. Counted, not treated as an
-                # error — this is expected for most of what's in a real
-                # export.xml (BloodPressure, ECG, MindfulSession, etc.).
-                unsupported_types[rtype] += 1
-        except RowError as exc:
-            print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
-            skipped += 1
-        finally:
-            elem.clear()
-        if len(pending) >= _APPLE_BATCH_SIZE:
-            flush()
-    flush()
+                elif rtype and rtype != "HKCategoryTypeIdentifierSleepAnalysis":
+                    # A record type (or a Sleep record whose value isn't one
+                    # of _SLEEP_ASLEEP_VALUES, e.g. InBed/Awake) this adapter
+                    # doesn't map to a column. Counted, not treated as an
+                    # error — this is expected for most of what's in a real
+                    # export.xml (BloodPressure, ECG, MindfulSession, etc.).
+                    unsupported_types[rtype] += 1
+            except RowError as exc:
+                print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
+                skipped += 1
+            finally:
+                elem.clear()
+            if len(pending) >= _APPLE_BATCH_SIZE:
+                flush()
+        flush()
 
     valid_sleep_by_day: dict[str, list[float]] = defaultdict(list)
     dropped_sleep: set[int] = set()
@@ -1819,11 +1853,22 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
 
 def detect_adapter(path: Path) -> str:
     """Best-effort guess at which adapter a source file needs, by file
-    extension. Only used for --source auto (the CLI default) — an
-    explicit --source always wins over this. JSON sources require an explicit
-    --source (e.g. --source whoop or --source oura).
+    extension (or zip contents for an Apple Health export.zip). Only used for
+    --source auto (the CLI default) — an explicit --source always wins over
+    this. JSON sources require an explicit --source (e.g. --source whoop or
+    --source oura).
     """
-    return "apple-health" if path.suffix.lower() == ".xml" else "csv"
+    suffix = path.suffix.lower()
+    if suffix == ".xml":
+        return "apple-health"
+    if suffix == ".zip":
+        try:
+            with zipfile.ZipFile(path) as zf:
+                if _find_apple_health_zip_member(zf.namelist()) is not None:
+                    return "apple-health"
+        except (OSError, zipfile.BadZipFile):
+            pass
+    return "csv"
 
 
 ADAPTERS: dict[str, Callable[[Path], AdaptedImport]] = {

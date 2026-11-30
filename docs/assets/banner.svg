@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="Quantified Self MCP">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1e293b" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="420" rx="20" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="20" fill="url(#grid)" opacity="0.45"/>
+  <rect x="0" y="0" width="1200" height="4" rx="2" fill="url(#accent)"/>
+
+  <!-- Pulse icon -->
+  <g transform="translate(72, 68)">
+    <rect x="0" y="0" width="52" height="52" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1.5"/>
+    <path d="M 10 28 L 19 28 L 24 14 L 30 38 L 35 24 L 42 24" fill="none" stroke="#34d399" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <text x="142" y="92" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="38" font-weight="700" fill="#f8fafc" letter-spacing="-0.5">
+    Quantified Self MCP
+  </text>
+  <text x="142" y="122" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="18" fill="#94a3b8">
+    Local SQLite health database, Python analytics, and MCP server — open source (MIT)
+  </text>
+
+  <!-- Three concise architecture cards -->
+  <g transform="translate(72, 162)">
+    <rect x="0" y="0" width="332" height="148" rx="14" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="24" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#38bdf8">1. LOCAL STORAGE</text>
+    <text x="24" y="64" font-family="ui-sans-serif, system-ui, sans-serif" font-size="17" font-weight="600" fill="#e2e8f0">SQLite + Source Provenance</text>
+    <text x="24" y="92" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#94a3b8">Per-device deduplication prevents</text>
+    <text x="24" y="112" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#94a3b8">double-counting across wearables.</text>
+    <text x="24" y="134" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#64748b">Optional SQLCipher encryption</text>
+  </g>
+
+  <g transform="translate(434, 162)">
+    <rect x="0" y="0" width="332" height="148" rx="14" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="24" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#34d399">2. PYTHON ANALYTICS</text>
+    <text x="24" y="64" font-family="ui-sans-serif, system-ui, sans-serif" font-size="17" font-weight="600" fill="#e2e8f0">Stats + Data-Quality Checks</text>
+    <text x="24" y="92" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#94a3b8">Trends, correlations, and anomalies</text>
+    <text x="24" y="112" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#94a3b8">computed in Python with gap caveats.</text>
+    <text x="24" y="134" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#64748b">HEALTH_PRIVATE_FIELDS redaction</text>
+  </g>
+
+  <g transform="translate(796, 162)">
+    <rect x="0" y="0" width="332" height="148" rx="14" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="24" y="34" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#a78bfa">3. YOUR AI CLIENT</text>
+    <text x="24" y="64" font-family="ui-sans-serif, system-ui, sans-serif" font-size="17" font-weight="600" fill="#e2e8f0">Local or Cloud Inference</text>
+    <text x="24" y="92" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#94a3b8">LM Studio / Ollama for local-only</text>
+    <text x="24" y="112" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#94a3b8">inference, or Claude / Cursor / Windsurf.</text>
+    <text x="24" y="134" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#64748b">20 MCP tools · 2 MCP resources</text>
+  </g>
+
+  <!-- Footer bar -->
+  <text x="72" y="360" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#94a3b8">
+    Importers: Apple Health (.xml / .zip) · Oura (v2 JSON) · Health Connect · Google Fit · WHOOP (v2 JSON, synthetic-tested) · CSV
+  </text>
+  <text x="72" y="384" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" fill="#64748b">
+    Pure Python (fastmcp · pydantic · pyyaml · sqlite3) — pip install quantified-self-mcp
+  </text>
+</svg>

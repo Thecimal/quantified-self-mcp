@@ -1,7 +1,7 @@
 # Importing Health Data
 
 Quantified Self MCP stores your health history in a local SQLite database (`data/health.db`).
-You can import data from CSV exports, Apple Health, Android Health Connect, or WHOOP API JSON using the `quantified-self-init-db` command-line utility (or `python init_db.py`).
+You can import data from CSV exports, Apple Health (`.zip` or `export.xml`), Oura Ring API (v2) JSON, Android Health Connect JSON, Google Fit Takeout, or WHOOP Developer API (v2) JSON using `quantified-self-init-db` (or `python init_db.py`).
 
 ## Quick Start
 
@@ -12,8 +12,8 @@ quantified-self-init-db --demo
 # From CSV
 quantified-self-init-db export.csv
 
-# From Apple Health
-quantified-self-init-db export.xml
+# From Apple Health (.zip directly, or extracted export.xml)
+quantified-self-init-db export.zip
 
 # From Android Health Connect JSON (or .zip containing JSON)
 quantified-self-init-db health-connect.json --source health-connect
@@ -62,10 +62,9 @@ Export your health data directly from your iPhone:
 1. Open the **Health** app on iOS.
 2. Tap your profile icon in the top right.
 3. Tap **Export All Health Data**.
-4. Unzip the downloaded `export.zip` and locate `export.xml`.
-5. Import it:
+4. Import the downloaded `export.zip` directly (or extract `export.xml` first) — both stream-parse `export.xml` via `iterparse` without loading the whole tree into memory:
    ```bash
-   quantified-self-init-db export.xml --report
+   quantified-self-init-db export.zip --report
    ```
 
 ### 3. Android Health Connect (`--source health-connect`)
@@ -116,7 +115,7 @@ JSON exported from the Oura Ring API (v2) or user archive exports (arrays, `{"da
 quantified-self-init-db oura.json --source oura --report
 ```
 
-Files with standard Oura JSON signatures are also auto-detected.
+`--source oura` is required (`.json` files are not auto-detected).
 
 | Metric | Read from | Rule |
 | --- | --- | --- |
@@ -154,7 +153,7 @@ When both granular `All Data` / `All Sessions` JSONs and `Daily activity metrics
 | Flag | Description |
 | --- | --- |
 | `--demo` | Seed the database with 60 days of synthetic health data for instant testing without an external file. |
-| `--source {auto,csv,apple-health,health-connect,google-fit,whoop,oura}` | Explicitly declare format. Defaults to auto-detection from file extension (`.xml` -> `apple-health`, otherwise `csv`). |
+| `--source {auto,csv,apple-health,health-connect,google-fit,whoop,oura}` | Explicitly declare format. Defaults to auto-detection (`.xml` or an Apple Health `export.zip` -> `apple-health`, otherwise `csv`; JSON formats always require `--source`). |
 | `--replace` | Wipe existing tables before importing instead of incrementally appending/upserting. |
 | `--report` | Print detailed import metrics: date range, records imported, skipped records, and unmapped types. |
 | `--map COLUMN=HEADER` | Rename CSV columns to standard schema names (repeatable). |
