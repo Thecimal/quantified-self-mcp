@@ -7,6 +7,10 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Added
+
+- **Canonical ingestion contract for Apple Health imports** — `adapt_apple_health` now maps each mapped quantity record (steps, resting heart rate, heart rate, HRV SDNN, body mass, exercise time, dietary water) and each asleep sleep interval to a canonical observation and validates it through `ingest.normalize_batch` before aggregation, in batches so large exports stay streamed. The daily aggregates, the stored raw observations and the per-source sleep day totals are made of the accepted observations only, which are returned as `AdaptedImport.canonical_records` with `sourceName` provenance, the original UTC offset of each timestamp and, only where an app wrote an `HKExternalUUID` metadata entry, a source record id. Exact duplicates of a record with such an id are counted once; a changed record under one id keeps both versions with no id. Day bucketing, unit conversions (lb, L), sleep source separation, unsupported-type reporting and stored rows are unchanged for valid input. A unit that is not the metric's canonical one (other than lb and L, which are converted) and a single sleep interval over 24 h are now rejected instead of being summed in (`tests/test_apple_health_canonical.py`). Google Fit, WHOOP, Oura and the CSV reader are still on the legacy path.
+
 ## [0.8.3] - 2026-11-29
 
 ### Added
