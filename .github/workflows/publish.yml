@@ -4,12 +4,10 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 jobs:
-  # Fail fast, before anything is built: on tag pushes, the tag must be v<version from pyproject.toml>.
+  # Fail fast, before anything is built: the tag must be v<version from pyproject.toml>.
   verify-tag:
-    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +23,6 @@ jobs:
   # on the tagged commit before anything is uploaded.
   ci:
     needs: verify-tag
-    if: always() && (needs.verify-tag.result == 'success' || needs.verify-tag.result == 'skipped')
     uses: ./.github/workflows/ci.yml
 
   publish:
@@ -51,7 +48,6 @@ jobs:
           QS_SMOKE_WHEEL="$(ls dist/*.whl)" QS_SMOKE_ISOLATED=1 python -m pytest -q tests/test_clean_install_smoke.py
 
       - name: Publish to PyPI
-        if: startsWith(github.ref, 'refs/tags/')
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true
@@ -89,11 +85,7 @@ jobs:
 
       - name: Sync version in server.json
         run: |
-          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
-            VERSION="${GITHUB_REF#refs/tags/v}"
-          else
-            VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          fi
+          VERSION=${GITHUB_REF#refs/tags/v}
           python3 -c "
           import json
           with open('server.json', 'r') as f:
