@@ -43,14 +43,17 @@ Currently supported:
   every record becomes validated observations (AdaptedImport.canonical_records),
   and the daily aggregates are computed from the ones the contract accepted.
 - "whoop" — JSON saved from the WHOOP Developer API (v2): sleep, recovery and workout records,
-  each kept as its own observation with source "WHOOP". This is NOT the CSV that WHOOP's app
-  exports, whose column headers are not documented and aren't parsed here. See adapt_whoop
-  for exactly what is read.
+  each validated through the canonical ingestion contract (ingest.py) and kept as its own observation
+  with source "WHOOP". This is NOT the CSV that WHOOP's app exports, whose column headers are not
+  documented and aren't parsed here. See adapt_whoop for exactly what is read.
+- "oura" — JSON saved from the Oura Ring API (v2) or Oura export, routed through ingest.py with source
+  "Oura". See adapt_oura for supported shapes.
+- "google-fit" — Google Takeout Fit archive (.zip, directory, CSV, or JSON), routed through ingest.py
+  with source "Google Fit". See adapt_google_fit for supported record types and deduplication.
 
-Canonical ingestion contract (ingest.py): "apple-health" and "health-connect" emit validated
-observations (AdaptedImport.canonical_records) and aggregate only what the contract accepted. Still on the
-legacy path, with their own parsing and bounds checks and no canonical_records: "google-fit", "whoop",
-"oura" and init_db.py's own CSV reader.
+Canonical ingestion contract (ingest.py): every adapter in ADAPTERS emits validated observations
+(AdaptedImport.canonical_records) via ingest.normalize_batch and aggregates only what the contract
+accepted. init_db.py's own CSV reader also validates observations through ingest.normalize_batch.
 """
 
 from __future__ import annotations
@@ -66,7 +69,7 @@ import sys
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import IO, Any, NamedTuple
@@ -106,12 +109,10 @@ class AdaptedImport(NamedTuple):
     # times it appeared. Powers `--report`'s "Unsupported" section; empty
     # for the csv path, which has no such concept.
     unsupported_types: dict[str, int] = {}
-    # The observations an adapter that emits the canonical ingestion contract (ingest.py) had validated:
-    # metric, naive local timestamp, canonical value and unit, plus source, timezone and source_record_id where
-    # the provider supplies them. Health Connect and Apple Health fill it; the other adapters (Google Fit, WHOOP,
-    # Oura) still leave it empty and use the legacy rows/raw_measurements path alone. The measurements table
-    # has no column for source_record_id,
-    # timezone or quality, so they are carried here, not stored.
+    # The observations validated by the canonical ingestion contract (ingest.py): metric, naive local
+    # timestamp, canonical value and unit, plus source, timezone and source_record_id where the provider
+    # supplies them. The measurements table has no column for source_record_id, timezone or quality, so they
+    # are carried here, not stored.
     canonical_records: list[CanonicalRecord] = []
 
 
@@ -184,6 +185,62 @@ def _check_observation_bounds(metric: str, value: float, what: str) -> None:
         raise RowError(f"{what}: {label} must be between {low} and {high}, got {value}")
 
 
+def _format_utc_offset(offset: timedelta | None) -> str | None:
+    """Format a UTC offset in the form ingest.py accepts ("UTC", "-05:00"), or None when
+    absent or outside the contract (not a whole number of minutes, or beyond +/-14:00)."""
+    if offset is None:
+        return None
+    seconds = int(offset.total_seconds())
+    if seconds % 60 or abs(seconds) > 14 * 3600:
+        return None
+    if seconds == 0:
+        return "UTC"
+    hours, minutes = divmod(abs(seconds) // 60, 60)
+    return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
+
+
+def _canonical_to_raw(record: CanonicalRecord) -> dict[str, Any]:
+    """Convert an accepted CanonicalRecord into the raw_measurements dict shape."""
+    return {
+        "timestamp": record.timestamp,
+        "metric": record.metric,
+        "value": record.value,
+        "unit": record.unit,
+        "source": record.source,
+    }
+
+
+def _validate_record_observations(
+    raws: Sequence[dict[str, Any]],
+    record_indices: Sequence[int],
+    on_reject: Callable[[int, str], None],
+) -> tuple[list[tuple[int, CanonicalRecord]], int]:
+    """Validate candidate observations via ingest.normalize_batch, rejecting records atomically.
+
+    If any observation belonging to a given record_index is rejected, none of that record's
+    observations are kept and on_reject(record_index, reason) is called once for that record.
+    """
+    if not raws:
+        return [], 0
+    batch = normalize_batch(raws)
+    rejected_pos = dict(batch.rejected)
+    bad_records: dict[int, str] = {}
+    for pos, reason in batch.rejected:
+        rec_idx = record_indices[pos]
+        if rec_idx not in bad_records:
+            bad_records[rec_idx] = reason
+            on_reject(rec_idx, reason)
+    accepted: list[tuple[int, CanonicalRecord]] = []
+    rec_iter = iter(batch.records)
+    for pos in range(len(raws)):
+        if pos in rejected_pos:
+            continue
+        canonical = next(rec_iter)
+        if record_indices[pos] not in bad_records:
+            accepted.append((pos, canonical))
+    return accepted, len(bad_records)
+
+
 def _parse_apple_datetime(raw: str) -> datetime:
     try:
         return datetime.strptime(raw.strip(), _APPLE_DATETIME_FORMAT)
@@ -204,16 +261,7 @@ def _apple_timezone(when: datetime) -> str | None:
     """The original UTC offset an Apple Health timestamp was written in, in the form ingest.py accepts ("UTC",
     "-05:00"), or None when the contract cannot hold it (not a whole number of minutes, or beyond +/-14:00): it
     is left out, never rounded to a different offset."""
-    offset = when.utcoffset()
-    if offset is None:
-        return None
-    seconds = int(offset.total_seconds())
-    if seconds % 60 or abs(seconds) > 14 * 3600:
-        return None
-    if seconds == 0:
-        return "UTC"
-    hours, minutes = divmod(abs(seconds) // 60, 60)
-    return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
+    return _format_utc_offset(when.utcoffset())
 
 
 def _apple_record_identity(
@@ -731,13 +779,7 @@ def _hc_timezone(offset_field: Any, when: datetime) -> str | None:
         offset = when.tzinfo  # type: ignore[assignment]
     if offset is None:
         return None
-    seconds = int(offset.utcoffset(None).total_seconds())
-    if seconds % 60 or abs(seconds) > 14 * 3600:
-        return None
-    if seconds == 0:
-        return "UTC"
-    hours, minutes = divmod(abs(seconds) // 60, 60)
-    return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
+    return _format_utc_offset(offset.utcoffset(None))
 
 
 def _hc_source_record_id(rtype: str, record_id: Any, detail: str | None = None) -> str | None:
@@ -1146,11 +1188,26 @@ def _whoop_local(raw: Any, offset: Any, what: str) -> datetime:
     return local.replace(tzinfo=None)
 
 
+def _whoop_tz(offset: str) -> str:
+    return "UTC" if offset in ("+00:00", "-00:00") else offset
+
+
+def _whoop_record_id(kind: str, raw_id: Any, metric: str | None = None) -> str | None:
+    if raw_id is None:
+        return None
+    rid = str(raw_id).strip()
+    if not rid:
+        return None
+    value = f"WHOOP/{kind}/{metric}:{rid}" if metric else f"WHOOP/{kind}:{rid}"
+    return value if len(value) <= MAX_TEXT_LENGTH else None
+
+
 def adapt_whoop(path: Path) -> AdaptedImport:
     """Parse JSON saved from the WHOOP Developer API (v2): a JSON array of records, or one
     {"records": [...]} collection response, holding any mix of the three record kinds below (for example
     the records of /v2/recovery, /v2/activity/sleep and /v2/activity/workout concatenated into one array).
-    Each record is recognised by its own shape, and each becomes one observation with source "WHOOP":
+    Each record is recognised by its own shape, routed through the canonical ingestion contract
+    (ingest.normalize_batch), and kept as its own observation with source "WHOOP":
 
     - sleep (has "nap", "start", "end"): sleep_hours = light + slow-wave + REM sleep from score.stage_summary,
       in hours; awake and in-bed time are not counted. Naps are included, like every other adapter. Needs
@@ -1159,7 +1216,8 @@ def adapt_whoop(path: Path) -> AdaptedImport:
     - recovery (has "cycle_id", "sleep_id"): resting_heart_rate (score.resting_heart_rate) and hrv_ms
       (score.hrv_rmssd_milli, an RMSSD, not Apple Health's SDNN). A recovery record carries no local time of
       its own, so it takes the local waking time of the sleep it points to; that sleep must be in the same
-      file, otherwise the record is skipped. Needs score_state "SCORED".
+      file and accepted by the contract, otherwise the record is skipped. Needs score_state "SCORED". Both
+      metrics must pass the contract together or neither is kept.
     - workout (has "sport_id" or "sport_name"): workout_minutes = end minus start, stamped with the local
       start time. Duration does not depend on scoring, so unscored workouts count.
 
@@ -1182,25 +1240,22 @@ def adapt_whoop(path: Path) -> AdaptedImport:
             '(expected a JSON array of records, or {"records": [...]} from one collection response).'
         )
 
-    observations: list[dict[str, Any]] = []
-    sleep_wake: dict[Any, datetime] = {}  # sleep id -> local time of waking, for dating recovery records
+    sleep_wake: dict[Any, tuple[datetime, str]] = {}  # sleep id -> (local waking time, timezone_offset)
     seen: set[tuple[Any, ...]] = set()
-    recoveries: list[dict] = []
+    recoveries: list[tuple[int, dict[str, Any]]] = []
     unsupported_types: defaultdict[str, int] = defaultdict(int)
     skipped = 0
 
-    def skip(exc: Exception) -> None:
+    phase1_raws: list[dict[str, Any]] = []
+    phase1_rec_indices: list[int] = []
+    phase1_sleep_meta: dict[int, tuple[Any, datetime, str]] = {}
+
+    def skip(exc: Exception | str) -> None:
         nonlocal skipped
         print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
         skipped += 1
 
-    def observe(when: datetime, metric: str, value: float, unit: str, what: str) -> None:
-        _check_observation_bounds(metric, value, what)
-        observations.append(
-            {"timestamp": when.isoformat(), "metric": metric, "value": value, "unit": unit, "source": _WHOOP_SOURCE}
-        )
-
-    for record in records:
+    for rec_idx, record in enumerate(records):
         try:
             if not isinstance(record, dict):
                 raise RowError("record is not a JSON object")
@@ -1219,9 +1274,23 @@ def adapt_whoop(path: Path) -> AdaptedImport:
                 if min(parts) < 0:
                     raise RowError(f"{what} has a negative sleep duration")
                 asleep_ms = sum(parts)
-                woke = _whoop_local(record.get("end"), record.get("timezone_offset"), what)
-                observe(woke, "sleep_hours", asleep_ms / _MS_PER_HOUR, "h", what)
-                sleep_wake[key[1]] = woke
+                offset = record.get("timezone_offset")
+                woke = _whoop_local(record.get("end"), offset, what)
+                assert isinstance(offset, str)
+                pos = len(phase1_raws)
+                phase1_raws.append(
+                    {
+                        "metric": "sleep_hours",
+                        "timestamp": woke.isoformat(),
+                        "value": asleep_ms / _MS_PER_HOUR,
+                        "unit": "h",
+                        "source": _WHOOP_SOURCE,
+                        "source_record_id": _whoop_record_id("sleep", key[1]),
+                        "timezone": _whoop_tz(offset),
+                    }
+                )
+                phase1_rec_indices.append(rec_idx)
+                phase1_sleep_meta[pos] = (key[1], woke, offset)
                 seen.add(key)
             elif "sport_id" in record or "sport_name" in record:
                 what = "WHOOP workout record"
@@ -1231,16 +1300,43 @@ def adapt_whoop(path: Path) -> AdaptedImport:
                 offset = record.get("timezone_offset")
                 start = _whoop_local(record.get("start"), offset, what)
                 end = _whoop_local(record.get("end"), offset, what)
-                observe(start, "workout_minutes", (end - start).total_seconds() / 60, "min", what)
+                assert isinstance(offset, str)
+                phase1_raws.append(
+                    {
+                        "metric": "workout_minutes",
+                        "timestamp": start.isoformat(),
+                        "value": (end - start).total_seconds() / 60,
+                        "unit": "min",
+                        "source": _WHOOP_SOURCE,
+                        "source_record_id": _whoop_record_id("workout", key[1]),
+                        "timezone": _whoop_tz(offset),
+                    }
+                )
+                phase1_rec_indices.append(rec_idx)
                 seen.add(key)
             elif "cycle_id" in record and "sleep_id" in record:
-                recoveries.append(record)  # dated from its sleep, which may appear later in the file
+                recoveries.append((rec_idx, record))  # dated from its sleep, which may appear later in the file
             else:
                 unsupported_types["unrecognised WHOOP record"] += 1
         except (RowError, TypeError) as exc:  # TypeError: an id or field of an unusable type
             skip(exc)
 
-    for record in recoveries:
+    accepted_phase1, p1_skipped = _validate_record_observations(
+        phase1_raws,
+        phase1_rec_indices,
+        lambda _idx, reason: print(f"Skipping a record in {path}: {reason}", file=sys.stderr),
+    )
+    skipped += p1_skipped
+    canonical_records: list[CanonicalRecord] = []
+    for pos, canonical in accepted_phase1:
+        canonical_records.append(canonical)
+        if pos in phase1_sleep_meta:
+            sleep_id, woke, offset = phase1_sleep_meta[pos]
+            sleep_wake[sleep_id] = (woke, offset)
+
+    phase2_raws: list[dict[str, Any]] = []
+    phase2_rec_indices: list[int] = []
+    for rec_idx, record in recoveries:
         try:
             what = "WHOOP recovery record"
             recovery_key = ("recovery", record["cycle_id"], record["sleep_id"])
@@ -1251,25 +1347,57 @@ def adapt_whoop(path: Path) -> AdaptedImport:
                 unsupported_types["recovery (not scored)"] += 1
                 seen.add(recovery_key)
                 continue
-            recovery_woke = sleep_wake.get(record["sleep_id"])
-            if recovery_woke is None:
+            sleep_info = sleep_wake.get(record["sleep_id"])
+            if sleep_info is None:
                 raise RowError(
                     f"{what} points to sleep {record['sleep_id']!r}, which is not a scored sleep in this file"
                 )
+            recovery_woke, sleep_offset = sleep_info
             rhr = _finite_float(_whoop_need(score, "resting_heart_rate", what), f"{what} resting_heart_rate")
             hrv = _finite_float(_whoop_need(score, "hrv_rmssd_milli", what), f"{what} hrv_rmssd_milli")
-            _check_observation_bounds("resting_heart_rate", rhr, what)  # both valid before either is kept
-            _check_observation_bounds("hrv_ms", hrv, what)
-            observe(recovery_woke, "resting_heart_rate", rhr, "bpm", what)
-            observe(recovery_woke, "hrv_ms", hrv, "ms", what)
+            tz = _whoop_tz(sleep_offset)
+            rec_key_str = f"{record['cycle_id']}:{record['sleep_id']}"
+            phase2_raws.append(
+                {
+                    "metric": "resting_heart_rate",
+                    "timestamp": recovery_woke.isoformat(),
+                    "value": rhr,
+                    "unit": "bpm",
+                    "source": _WHOOP_SOURCE,
+                    "source_record_id": _whoop_record_id("recovery", rec_key_str, "resting_heart_rate"),
+                    "timezone": tz,
+                }
+            )
+            phase2_rec_indices.append(rec_idx)
+            phase2_raws.append(
+                {
+                    "metric": "hrv_ms",
+                    "timestamp": recovery_woke.isoformat(),
+                    "value": hrv,
+                    "unit": "ms",
+                    "source": _WHOOP_SOURCE,
+                    "source_record_id": _whoop_record_id("recovery", rec_key_str, "hrv_ms"),
+                    "timezone": tz,
+                }
+            )
+            phase2_rec_indices.append(rec_idx)
             seen.add(recovery_key)
         except (RowError, TypeError) as exc:  # TypeError: an id or field of an unusable type
             skip(exc)
 
-    observations.sort(key=lambda o: (o["timestamp"], o["metric"], o["value"]))
+    accepted_phase2, p2_skipped = _validate_record_observations(
+        phase2_raws,
+        phase2_rec_indices,
+        lambda _idx, reason: print(f"Skipping a record in {path}: {reason}", file=sys.stderr),
+    )
+    skipped += p2_skipped
+    canonical_records.extend(canonical for _, canonical in accepted_phase2)
+    canonical_records.sort(key=lambda c: (c.timestamp, c.metric, c.value, c.source_record_id or ""))
+
+    raw_measurements = [_canonical_to_raw(c) for c in canonical_records]
     by_day: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for o in observations:
-        by_day[o["timestamp"][:10]][o["metric"]].append(o["value"])
+    for c in canonical_records:
+        by_day[c.timestamp[:10]][c.metric].append(c.value)
 
     rows: list[dict[str, Any]] = []
     for day in sorted(by_day):
@@ -1287,18 +1415,29 @@ def adapt_whoop(path: Path) -> AdaptedImport:
             row["workout_minutes"] = int(round(sum(metrics["workout_minutes"])))
         rows.append(row)
 
-    present = {o["metric"] for o in observations}
-    present_columns = [c for c in ("sleep_hours", "resting_heart_rate", "hrv_ms", "workout_minutes") if c in present]
+    present = {c.metric for c in canonical_records}
+    present_columns: list[str] = [
+        c for c in ("sleep_hours", "resting_heart_rate", "hrv_ms", "workout_minutes") if c in present
+    ]
     return AdaptedImport(
         rows=rows,
         present_columns=present_columns,
         skipped=skipped,
-        raw_measurements=observations,
+        raw_measurements=raw_measurements,
         unsupported_types=dict(unsupported_types),
+        canonical_records=canonical_records,
     )
 
 
 _OURA_SOURCE = "Oura"
+
+
+def _oura_record_id(record: dict[str, Any], metric: str) -> str | None:
+    raw_id = record.get("id")
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        return None
+    value = f"Oura/{metric}:{raw_id.strip()}"
+    return value if len(value) <= MAX_TEXT_LENGTH else None
 
 
 def adapt_oura(path: Path) -> AdaptedImport:
@@ -1308,7 +1447,8 @@ def adapt_oura(path: Path) -> AdaptedImport:
     - a {"data": [...]} collection response from the Oura v2 API
     - a dict with keys mapping to record lists (e.g. {"sleep": [...], "daily_activity": [...]})
 
-    Metrics extracted with source "Oura":
+    All extracted observations are validated through the canonical ingestion contract
+    (ingest.normalize_batch) before daily aggregation, with source "Oura":
     - sleep_hours: from total_sleep_duration (seconds to hours)
     - steps: from daily_activity steps
     - resting_heart_rate: from lowest_heart_rate in sleep or resting_heart_rate in readiness
@@ -1336,26 +1476,24 @@ def adapt_oura(path: Path) -> AdaptedImport:
     if not records:
         raise RowError("no Oura records found in file")
 
-    observations: list[dict[str, Any]] = []
+    pending_raws: list[dict[str, Any]] = []
+    pending_indices: list[int] = []
     skipped = 0
     unsupported_types: defaultdict[str, int] = defaultdict(int)
 
-    def observe(ts: str, metric: str, val: float, unit: str, what: str) -> None:
-        nonlocal skipped
-        try:
-            _check_observation_bounds(metric, val, what)
-            observations.append(
-                {
-                    "timestamp": ts,
-                    "metric": metric,
-                    "value": val,
-                    "unit": unit,
-                    "source": _OURA_SOURCE,
-                }
-            )
-        except RowError as exc:
-            print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
-            skipped += 1
+    def queue(record: dict[str, Any], ts: str, metric: str, val: float, unit: str) -> None:
+        obs_idx = len(pending_raws)
+        pending_raws.append(
+            {
+                "metric": metric,
+                "timestamp": ts,
+                "value": val,
+                "unit": unit,
+                "source": _OURA_SOURCE,
+                "source_record_id": _oura_record_id(record, metric),
+            }
+        )
+        pending_indices.append(obs_idx)
 
     for r in records:
         day = r.get("day")
@@ -1376,8 +1514,7 @@ def adapt_oura(path: Path) -> AdaptedImport:
         if "total_sleep_duration" in r and r["total_sleep_duration"] is not None:
             try:
                 secs = _finite_float(r["total_sleep_duration"], "sleep duration")
-                hours = round(secs / 3600, 2)
-                observe(ts_noon, "sleep_hours", hours, "h", f"Oura sleep on {day}")
+                queue(r, ts_noon, "sleep_hours", round(secs / 3600, 2), "h")
             except RowError as exc:
                 print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                 skipped += 1
@@ -1385,7 +1522,7 @@ def adapt_oura(path: Path) -> AdaptedImport:
             if "average_hrv" in r and r["average_hrv"] is not None:
                 try:
                     hrv = _finite_float(r["average_hrv"], "average_hrv")
-                    observe(ts_noon, "hrv_ms", round(hrv, 1), "ms", f"Oura HRV on {day}")
+                    queue(r, ts_noon, "hrv_ms", round(hrv, 1), "ms")
                 except RowError as exc:
                     print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                     skipped += 1
@@ -1393,7 +1530,7 @@ def adapt_oura(path: Path) -> AdaptedImport:
             if "lowest_heart_rate" in r and r["lowest_heart_rate"] is not None:
                 try:
                     rhr = _finite_float(r["lowest_heart_rate"], "lowest_heart_rate")
-                    observe(ts_noon, "resting_heart_rate", int(round(rhr)), "bpm", f"Oura resting HR on {day}")
+                    queue(r, ts_noon, "resting_heart_rate", int(round(rhr)), "bpm")
                 except RowError as exc:
                     print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                     skipped += 1
@@ -1402,7 +1539,7 @@ def adapt_oura(path: Path) -> AdaptedImport:
         if "steps" in r and r["steps"] is not None:
             try:
                 steps_val = _finite_float(r["steps"], "steps")
-                observe(ts_noon, "steps", int(round(steps_val)), "count", f"Oura steps on {day}")
+                queue(r, ts_noon, "steps", int(round(steps_val)), "count")
             except RowError as exc:
                 print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                 skipped += 1
@@ -1411,7 +1548,7 @@ def adapt_oura(path: Path) -> AdaptedImport:
         if "resting_heart_rate" in r and r["resting_heart_rate"] is not None:
             try:
                 rhr = _finite_float(r["resting_heart_rate"], "resting_heart_rate")
-                observe(ts_noon, "resting_heart_rate", int(round(rhr)), "bpm", f"Oura resting HR on {day}")
+                queue(r, ts_noon, "resting_heart_rate", int(round(rhr)), "bpm")
             except RowError as exc:
                 print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                 skipped += 1
@@ -1429,15 +1566,25 @@ def adapt_oura(path: Path) -> AdaptedImport:
             if duration_secs is not None:
                 try:
                     mins = round(_finite_float(duration_secs, "workout duration") / 60)
-                    observe(ts_noon, "workout_minutes", mins, "min", f"Oura workout on {day}")
+                    queue(r, ts_noon, "workout_minutes", mins, "min")
                 except RowError as exc:
                     print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                     skipped += 1
 
-    observations.sort(key=lambda o: (o["timestamp"], o["metric"], o["value"]))
+    accepted, batch_skipped = _validate_record_observations(
+        pending_raws,
+        pending_indices,
+        lambda _idx, reason: print(f"Skipping a record in {path}: {reason}", file=sys.stderr),
+    )
+    skipped += batch_skipped
+
+    canonical_records = [canonical for _, canonical in accepted]
+    canonical_records.sort(key=lambda c: (c.timestamp, c.metric, c.value, c.source_record_id or ""))
+
+    raw_measurements = [_canonical_to_raw(c) for c in canonical_records]
     by_day: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for o in observations:
-        by_day[o["timestamp"][:10]][o["metric"]].append(o["value"])
+    for c in canonical_records:
+        by_day[c.timestamp[:10]][c.metric].append(c.value)
 
     rows: list[dict[str, Any]] = []
     for day in sorted(by_day):
@@ -1457,16 +1604,17 @@ def adapt_oura(path: Path) -> AdaptedImport:
             row["workout_minutes"] = int(round(sum(metrics["workout_minutes"])))
         rows.append(row)
 
-    present = {o["metric"] for o in observations}
-    present_columns = [
+    present = {c.metric for c in canonical_records}
+    present_columns: list[str] = [
         c for c in ("steps", "sleep_hours", "resting_heart_rate", "hrv_ms", "workout_minutes") if c in present
     ]
     return AdaptedImport(
         rows=rows,
         present_columns=present_columns,
         skipped=skipped,
-        raw_measurements=observations,
+        raw_measurements=raw_measurements,
         unsupported_types=dict(unsupported_types),
+        canonical_records=canonical_records,
     )
 
 
@@ -1592,6 +1740,13 @@ def _gf_iter_sources(path: Path) -> tuple[list[tuple[str, str]], list[tuple[str,
     sys.exit(f"Error: unsupported Google Fit file type {path.suffix!r} (expected .zip, .csv, .json, or directory)")
 
 
+class _GfCandidate(NamedTuple):
+    raw: dict[str, Any]
+    day: str
+    when: datetime | None = None
+    seconds: float | None = None
+
+
 def adapt_google_fit(path: Path) -> AdaptedImport:
     """Parse a Google Fit export from Google Takeout.
 
@@ -1599,7 +1754,8 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
     a `Daily activity metrics.csv` file, an `All Data/*.json` data-points file,
     or an `All Sessions/*.json` session file.
 
-    Metrics extracted with source "Google Fit":
+    All observations are validated through the canonical ingestion contract
+    (ingest.normalize_batch) before daily aggregation, with source "Google Fit":
     - steps: from `com.google.step_count.delta` or CSV `Step count`
     - heart_rate: from `com.google.heart_rate.bpm` / `com.google.heart_rate.summary`
     - weight_kg: from `com.google.weight` or CSV `Average weight (kg)`
@@ -1611,33 +1767,24 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
     if not csv_texts and not json_payloads:
         raise RowError(f"no Google Fit CSV or JSON files found in {path}")
 
-    step_sum: dict[str, float] = defaultdict(float)
-    heart_rate_readings: dict[str, list[float]] = defaultdict(list)
-    weight_latest: dict[str, tuple[datetime, float]] = {}
-    sleep_seconds: dict[str, float] = defaultdict(float)
-    session_sleep_seconds: dict[str, float] = defaultdict(float)
-    session_workout_minutes: dict[str, float] = defaultdict(float)
-    active_minutes: dict[str, float] = defaultdict(float)
-    water_ml_sum: dict[str, float] = defaultdict(float)
-
-    csv_steps: dict[str, float] = defaultdict(float)
-    csv_weight: dict[str, float] = {}
-    csv_move_minutes: dict[str, float] = defaultdict(float)
-
-    observations: list[dict[str, Any]] = []
+    primary_candidates: list[_GfCandidate] = []
+    session_sleep_candidates: list[_GfCandidate] = []
+    active_minutes_candidates: list[_GfCandidate] = []
+    csv_candidates: list[_GfCandidate] = []
     unsupported_types: defaultdict[str, int] = defaultdict(int)
     skipped = 0
 
-    def add_obs(ts: str, metric: str, value: float | int, unit: str) -> None:
-        observations.append(
-            {
-                "timestamp": ts,
-                "metric": metric,
-                "value": value,
-                "unit": unit,
-                "source": _GOOGLE_FIT_SOURCE,
-            }
-        )
+    def build_raw(
+        metric: str, ts: str, value: float | int, unit: str, tz: str | None = None
+    ) -> dict[str, Any]:
+        return {
+            "metric": metric,
+            "timestamp": ts,
+            "value": value,
+            "unit": unit,
+            "source": _GOOGLE_FIT_SOURCE,
+            "timezone": tz,
+        }
 
     for name, payload in json_payloads:
         if not isinstance(payload, dict):
@@ -1654,34 +1801,32 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
                 try:
                     dtype = pt.get("dataTypeName") or payload.get("dataSourceId") or ""
                     if ":" in dtype and not dtype.startswith("com.google."):
-                        # Extract dataTypeName from dataSourceId if needed
                         parts = dtype.split(":")
                         dtype = next((p for p in parts if p.startswith("com.google.")), dtype)
                     start_dt = _gf_nanos_to_dt(pt.get("startTimeNanos"), dtype or name)
                     day = start_dt.date().isoformat()
-                    ts = start_dt.isoformat()
+                    ts = start_dt.replace(tzinfo=None).isoformat()
+                    tz = _format_utc_offset(start_dt.utcoffset())
                     val = _gf_extract_value(pt)
 
                     if dtype == "com.google.step_count.delta":
                         if val is None:
                             raise RowError("step_count.delta missing numeric value")
-                        _check_observation_bounds("steps", val, f"{name} steps")
-                        step_sum[day] += val
-                        add_obs(ts, "steps", int(round(val)), "count")
+                        primary_candidates.append(
+                            _GfCandidate(build_raw("steps", ts, int(round(val)), "count", tz), day)
+                        )
                     elif dtype in ("com.google.heart_rate.bpm", "com.google.heart_rate.summary"):
                         if val is None:
                             raise RowError(f"{dtype} missing numeric value")
-                        _check_observation_bounds("heart_rate", val, f"{name} heart_rate")
-                        heart_rate_readings[day].append(val)
-                        add_obs(ts, "heart_rate", int(round(val)), "bpm")
+                        primary_candidates.append(
+                            _GfCandidate(build_raw("heart_rate", ts, int(round(val)), "bpm", tz), day)
+                        )
                     elif dtype == "com.google.weight":
                         if val is None:
                             raise RowError("weight missing numeric value")
-                        _check_observation_bounds("weight_kg", val, f"{name} weight_kg")
-                        prior = weight_latest.get(day)
-                        if prior is None or start_dt > prior[0]:
-                            weight_latest[day] = (start_dt, val)
-                        add_obs(ts, "weight_kg", round(val, 2), "kg")
+                        primary_candidates.append(
+                            _GfCandidate(build_raw("weight_kg", ts, round(val, 2), "kg", tz), day, when=start_dt)
+                        )
                     elif dtype == "com.google.sleep.segment":
                         end_dt = _gf_nanos_to_dt(pt.get("endTimeNanos"), "sleep.segment end")
                         dur_s = (end_dt - start_dt).total_seconds()
@@ -1689,21 +1834,26 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
                             raise RowError("sleep.segment end before start")
                         stage = int(val) if val is not None else 2
                         if stage in _GF_ASLEEP_STAGES:
-                            _check_observation_bounds("sleep_hours", dur_s / 3600, f"{name} sleep_hours")
-                            sleep_seconds[day] += dur_s
-                            add_obs(ts, "sleep_hours", round(dur_s / 3600, 2), "hours")
+                            primary_candidates.append(
+                                _GfCandidate(
+                                    build_raw("sleep_hours", ts, round(dur_s / 3600, 2), "h", tz),
+                                    day,
+                                    seconds=dur_s,
+                                )
+                            )
                     elif dtype == "com.google.active_minutes":
                         if val is None:
                             raise RowError("active_minutes missing numeric value")
-                        _check_observation_bounds("workout_minutes", val, f"{name} workout_minutes")
-                        active_minutes[day] += val
+                        active_minutes_candidates.append(
+                            _GfCandidate(build_raw("workout_minutes", ts, val, "min", tz), day)
+                        )
                     elif dtype == "com.google.hydration":
                         if val is None:
                             raise RowError("hydration missing numeric value")
                         ml = val * 1000.0
-                        _check_observation_bounds("water_ml", ml, f"{name} water_ml")
-                        water_ml_sum[day] += ml
-                        add_obs(ts, "water_ml", int(round(ml)), "ml")
+                        primary_candidates.append(
+                            _GfCandidate(build_raw("water_ml", ts, int(round(ml)), "mL", tz), day)
+                        )
                     elif dtype:
                         unsupported_types[dtype] += 1
                 except (TypeError, ValueError, RowError) as exc:
@@ -1731,16 +1881,19 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
                 if dur_s <= 0:
                     raise RowError("session duration must be positive")
                 day = start_dt.date().isoformat()
-                ts = start_dt.isoformat()
+                ts = start_dt.replace(tzinfo=None).isoformat()
+                tz = _format_utc_offset(start_dt.utcoffset())
                 if activity in _GF_SLEEP_ACTIVITIES:
-                    hrs = dur_s / 3600
-                    _check_observation_bounds("sleep_hours", hrs, f"{name} sleep_hours")
-                    session_sleep_seconds[day] += dur_s
+                    session_sleep_candidates.append(
+                        _GfCandidate(
+                            build_raw("sleep_hours", ts, round(dur_s / 3600, 2), "h", tz), day, seconds=dur_s
+                        )
+                    )
                 else:
                     mins = dur_s / 60
-                    _check_observation_bounds("workout_minutes", mins, f"{name} workout_minutes")
-                    session_workout_minutes[day] += mins
-                    add_obs(ts, "workout_minutes", int(round(mins)), "minutes")
+                    primary_candidates.append(
+                        _GfCandidate(build_raw("workout_minutes", ts, int(round(mins)), "min", tz), day)
+                    )
             except (TypeError, ValueError, RowError) as exc:
                 print(f"Skipping a Google Fit session in {name}: {exc}", file=sys.stderr)
                 skipped += 1
@@ -1756,10 +1909,12 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
             try:
                 day = _gf_parse_csv_day(raw_row, fallback_day)
                 lowered = {k.strip().lower(): (v or "").strip() for k, v in raw_row.items() if k}
+                ts_noon = f"{day}T12:00:00"
                 if lowered.get("step count"):
                     steps_val = _finite_float(lowered["step count"], f"{name} Step count")
-                    _check_observation_bounds("steps", steps_val, f"{name} steps")
-                    csv_steps[day] += steps_val
+                    csv_candidates.append(
+                        _GfCandidate(build_raw("steps", ts_noon, int(round(steps_val)), "count"), day)
+                    )
                 weight_raw = (
                     lowered.get("average weight (kg)")
                     or lowered.get("max weight (kg)")
@@ -1767,41 +1922,145 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
                 )
                 if weight_raw:
                     w_val = _finite_float(weight_raw, f"{name} Weight")
-                    _check_observation_bounds("weight_kg", w_val, f"{name} weight_kg")
-                    csv_weight[day] = w_val
+                    csv_candidates.append(_GfCandidate(build_raw("weight_kg", ts_noon, round(w_val, 2), "kg"), day))
                 if lowered.get("move minutes count"):
                     mm_val = _finite_float(lowered["move minutes count"], f"{name} Move Minutes count")
-                    _check_observation_bounds("workout_minutes", mm_val, f"{name} workout_minutes")
-                    csv_move_minutes[day] += mm_val
+                    csv_candidates.append(
+                        _GfCandidate(build_raw("workout_minutes", ts_noon, int(round(mm_val)), "min"), day)
+                    )
             except (TypeError, ValueError, RowError) as exc:
                 print(f"Skipping a Google Fit CSV row in {name}: {exc}", file=sys.stderr)
                 skipped += 1
 
-    # Merge CSV and session fallbacks without double-counting All Data
+    def validate_candidates(candidates: list[_GfCandidate]) -> list[tuple[_GfCandidate, CanonicalRecord]]:
+        nonlocal skipped
+        accepted, bad = _validate_record_observations(
+            [c.raw for c in candidates],
+            list(range(len(candidates))),
+            lambda _idx, reason: print(f"Skipping a Google Fit record in {path}: {reason}", file=sys.stderr),
+        )
+        skipped += bad
+        return [(candidates[pos], canonical) for pos, canonical in accepted]
+
+    accepted_primary = validate_candidates(primary_candidates)
+    accepted_session_sleep = validate_candidates(session_sleep_candidates)
+    accepted_active_minutes = validate_candidates(active_minutes_candidates)
+    accepted_csv = validate_candidates(csv_candidates)
+
+    step_sum: dict[str, float] = defaultdict(float)
+    heart_rate_readings: dict[str, list[float]] = defaultdict(list)
+    weight_latest: dict[str, tuple[datetime, float]] = {}
+    sleep_seconds: dict[str, float] = defaultdict(float)
+    workout_minutes: dict[str, float] = defaultdict(float)
+    water_ml_sum: dict[str, float] = defaultdict(float)
+    raw_measurements: list[dict[str, Any]] = []
+    canonical_records: list[CanonicalRecord] = []
+
+    for cand, canonical in accepted_primary:
+        day, value, metric = cand.day, canonical.value, canonical.metric
+        canonical_records.append(canonical)
+        raw_measurements.append(_canonical_to_raw(canonical))
+        if metric == "steps":
+            step_sum[day] += value
+        elif metric == "heart_rate":
+            heart_rate_readings[day].append(value)
+        elif metric == "weight_kg":
+            assert cand.when is not None
+            prior = weight_latest.get(day)
+            if prior is None or cand.when > prior[0]:
+                weight_latest[day] = (cand.when, value)
+        elif metric == "sleep_hours":
+            assert cand.seconds is not None
+            sleep_seconds[day] += cand.seconds
+        elif metric == "workout_minutes":
+            workout_minutes[day] += value
+        elif metric == "water_ml":
+            water_ml_sum[day] += value
+
+    # Merge session/CSV fallbacks without double-counting All Data
+    session_sleep_fallback: dict[str, float] = defaultdict(float)
+    for cand, canonical in accepted_session_sleep:
+        if cand.day not in sleep_seconds:
+            assert cand.seconds is not None
+            session_sleep_fallback[cand.day] += cand.seconds
+            canonical_records.append(canonical)
+    for day, dur_s in session_sleep_fallback.items():
+        sleep_seconds[day] = dur_s
+        raw_measurements.append(
+            {
+                "timestamp": f"{day}T12:00:00",
+                "metric": "sleep_hours",
+                "value": round(dur_s / 3600, 2),
+                "unit": "h",
+                "source": _GOOGLE_FIT_SOURCE,
+            }
+        )
+
+    active_minutes_fallback: dict[str, float] = defaultdict(float)
+    for cand, canonical in accepted_active_minutes:
+        if cand.day not in workout_minutes:
+            active_minutes_fallback[cand.day] += canonical.value
+            canonical_records.append(canonical)
+    for day, val in active_minutes_fallback.items():
+        workout_minutes[day] = val
+        raw_measurements.append(
+            {
+                "timestamp": f"{day}T12:00:00",
+                "metric": "workout_minutes",
+                "value": int(round(val)),
+                "unit": "min",
+                "source": _GOOGLE_FIT_SOURCE,
+            }
+        )
+
+    csv_steps: dict[str, float] = defaultdict(float)
+    csv_weight: dict[str, float] = {}
+    csv_move_minutes: dict[str, float] = defaultdict(float)
+    for cand, canonical in accepted_csv:
+        day, value, metric = cand.day, canonical.value, canonical.metric
+        if metric == "steps" and day not in step_sum:
+            csv_steps[day] += value
+            canonical_records.append(canonical)
+        elif metric == "weight_kg" and day not in weight_latest:
+            csv_weight[day] = value
+            canonical_records.append(canonical)
+        elif metric == "workout_minutes" and day not in workout_minutes:
+            csv_move_minutes[day] += value
+            canonical_records.append(canonical)
+
     for day, val in csv_steps.items():
-        if day not in step_sum:
-            step_sum[day] = val
-            add_obs(f"{day}T12:00:00", "steps", int(round(val)), "count")
-
+        step_sum[day] = val
+        raw_measurements.append(
+            {
+                "timestamp": f"{day}T12:00:00",
+                "metric": "steps",
+                "value": int(round(val)),
+                "unit": "count",
+                "source": _GOOGLE_FIT_SOURCE,
+            }
+        )
     for day, val in csv_weight.items():
-        if day not in weight_latest:
-            weight_latest[day] = (datetime.fromisoformat(f"{day}T12:00:00"), val)
-            add_obs(f"{day}T12:00:00", "weight_kg", round(val, 2), "kg")
-
-    for day, dur_s in session_sleep_seconds.items():
-        if day not in sleep_seconds:
-            sleep_seconds[day] = dur_s
-            add_obs(f"{day}T12:00:00", "sleep_hours", round(dur_s / 3600, 2), "hours")
-
-    workout_minutes: dict[str, float] = dict(session_workout_minutes)
-    for day, val in active_minutes.items():
-        if day not in workout_minutes:
-            workout_minutes[day] = val
-            add_obs(f"{day}T12:00:00", "workout_minutes", int(round(val)), "minutes")
+        weight_latest[day] = (datetime.fromisoformat(f"{day}T12:00:00"), val)
+        raw_measurements.append(
+            {
+                "timestamp": f"{day}T12:00:00",
+                "metric": "weight_kg",
+                "value": round(val, 2),
+                "unit": "kg",
+                "source": _GOOGLE_FIT_SOURCE,
+            }
+        )
     for day, val in csv_move_minutes.items():
-        if day not in workout_minutes:
-            workout_minutes[day] = val
-            add_obs(f"{day}T12:00:00", "workout_minutes", int(round(val)), "minutes")
+        workout_minutes[day] = val
+        raw_measurements.append(
+            {
+                "timestamp": f"{day}T12:00:00",
+                "metric": "workout_minutes",
+                "value": int(round(val)),
+                "unit": "min",
+                "source": _GOOGLE_FIT_SOURCE,
+            }
+        )
 
     all_days = (
         set(step_sum)
@@ -1846,8 +2105,9 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
         rows=rows,
         present_columns=present_columns,
         skipped=skipped,
-        raw_measurements=observations,
+        raw_measurements=raw_measurements,
         unsupported_types=dict(unsupported_types),
+        canonical_records=canonical_records,
     )
 
 

@@ -77,6 +77,7 @@ from pathlib import Path
 from typing import Any
 
 from import_adapters import ADAPTERS, RowError, detect_adapter
+from ingest import normalize_batch
 from logic import (
     connect_writable,
     dataset_coverage,
@@ -88,6 +89,7 @@ from logic import (
     record_import_start,
     validate_metrics,
 )
+from metric_registry import INT_METRIC_KEYS
 
 BASE_DIR = Path(__file__).parent.resolve()
 DATA_DIR = default_data_dir(BASE_DIR)
@@ -247,32 +249,79 @@ _METRIC_PARSERS = {
 
 
 def _load_csv_rows(csv_path: Path, column_map: dict[str, str] | None = None) -> tuple[list[dict], list[str], int]:
-    """This project's own CSV format, exactly as before this module split
-    out other adapters — unchanged (aside from optional column_map, see
-    _read_csv) so existing tests (and existing CSV exports people already
-    have from this project) keep working exactly as they did. Returns
-    (parsed_rows, present_columns, skipped) to match the shape
-    init_health_db needs regardless of which source it read.
+    """Read this project's own CSV format and validate every non-empty observation
+    through the canonical ingestion contract (ingest.normalize_batch). Returns
+    (parsed_rows, present_columns, skipped) to match the shape init_health_db needs.
     """
     raw_rows, present_columns = _read_csv(csv_path, column_map)
 
-    parsed_rows, skipped = [], 0
+    candidate_rows: list[tuple[int, str, dict[str, Any]]] = []  # (line_no, day, parsed_dict)
+    pending_raws: list[dict[str, Any]] = []
+    pending_slots: list[int] = []
+    skipped = 0
+
     for i, row in enumerate(raw_rows, start=2):  # +2: header is line 1
         try:
             date_val = (row.get("date") or "").strip()
             if not date_val:
                 raise RowError("missing date")
-            parsed: dict[str, Any] = {"date": _normalize_date(date_val)}
+            day = _normalize_date(date_val)
+            parsed: dict[str, Any] = {"date": day}
+            row_obs: list[dict[str, Any]] = []
             for col in present_columns:
-                parsed[col] = _METRIC_PARSERS[col](row.get(col) or "")
-            try:
-                validate_metrics({k: v for k, v in parsed.items() if k != "date"})
-            except ValueError as exc:
-                raise RowError(str(exc)) from exc
-            parsed_rows.append(parsed)
+                val = _METRIC_PARSERS[col](row.get(col) or "")
+                parsed[col] = val
+                if val is not None:
+                    row_obs.append(
+                        {
+                            "metric": col,
+                            "timestamp": f"{day}T12:00:00",
+                            "value": val,
+                            "source": None,
+                        }
+                    )
+            slot = len(candidate_rows)
+            candidate_rows.append((i, day, parsed))
+            for obs in row_obs:
+                pending_raws.append(obs)
+                pending_slots.append(slot)
         except RowError as exc:
             print(f"Skipping {csv_path} line {i}: {exc}", file=sys.stderr)
             skipped += 1
+
+    bad_slots: set[int] = set()
+    accepted_by_slot: dict[int, dict[str, Any]] = {
+        slot: {"date": day} for slot, (_, day, _) in enumerate(candidate_rows)
+    }
+    for slot, (_, _, parsed) in enumerate(candidate_rows):
+        for col in present_columns:
+            if parsed[col] is None:
+                accepted_by_slot[slot][col] = None
+
+    if pending_raws:
+        batch = normalize_batch(pending_raws)
+        rejected_pos = dict(batch.rejected)
+        for pos, reason in batch.rejected:
+            slot = pending_slots[pos]
+            if slot not in bad_slots:
+                bad_slots.add(slot)
+                line_no = candidate_rows[slot][0]
+                print(f"Skipping {csv_path} line {line_no}: {reason}", file=sys.stderr)
+                skipped += 1
+        rec_iter = iter(batch.records)
+        for pos in range(len(pending_raws)):
+            if pos in rejected_pos:
+                continue
+            canonical = next(rec_iter)
+            slot = pending_slots[pos]
+            if slot in bad_slots:
+                continue
+            val_out: int | float = (
+                int(round(canonical.value)) if canonical.metric in INT_METRIC_KEYS else float(canonical.value)
+            )
+            accepted_by_slot[slot][canonical.metric] = val_out
+
+    parsed_rows = [accepted_by_slot[slot] for slot in range(len(candidate_rows)) if slot not in bad_slots]
     return parsed_rows, present_columns, skipped
 
 
