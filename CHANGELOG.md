@@ -7,6 +7,21 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- **Canonical ingestion contract across all remaining importers** — completed the migration onto `ingest.normalize_batch` for `adapt_whoop`, `adapt_oura`, `adapt_google_fit`, and `init_db.py`'s CSV reader (`_load_csv_rows`), unifying bounds checking, canonical unit normalization, and rejection handling across every import source in the project (`tests/test_adapters_canonical.py`):
+  - **WHOOP (`adapt_whoop`)** — routes sleep, workout, and recovery records through `ingest.normalize_batch`, preserves UTC offsets (`"UTC"` / `±HH:MM`) and `WHOOP/...` `source_record_id`s on `AdaptedImport.canonical_records`, enforces atomic acceptance across recovery pairs (`resting_heart_rate` + `hrv_ms`), and keeps output independent of input record order.
+  - **Oura (`adapt_oura`)** — validates all extracted sleep, HRV, resting heart rate, step, and workout observations through `ingest.normalize_batch` and emits `AdaptedImport.canonical_records` with `Oura/...` `source_record_id`s when record IDs are present.
+  - **Google Fit (`adapt_google_fit`)** — validates `All Data` JSON points, `All Sessions` JSON sessions, and `Daily activity metrics.csv` rows through `ingest.normalize_batch`, normalizes timestamps to naive local wall-clock time with UTC offset in `canonical_records.timezone`, avoids double-counting covered days/metrics across `canonical_records`, and falls back to valid CSV/session entries when a primary reading is rejected.
+  - **CSV (`init_db._load_csv_rows`)** — validates all non-empty CSV observations through `ingest.normalize_batch` with atomic row rejection and `INT_METRIC_KEYS`-driven integer coercion.
+
+### Fixed
+
+- **Google Fit local timestamp serialization** — `adapt_google_fit` now emits naive local wall-clock timestamps (`YYYY-MM-DDTHH:MM:SS`) in `raw_measurements` and `canonical_records` (carrying the UTC offset in `CanonicalRecord.timezone`), aligning day bucketing with SQLite's `date(timestamp)`.
+- **MCP Registry publishing & metadata** — tightened `server.json` description within the 100-character registry limit and added a manual `workflow_dispatch` MCP Registry publish workflow (`.github/workflows/publish-mcp.yml`).
+
 ## [0.8.4] - 2026-11-30
 
 ### Added
