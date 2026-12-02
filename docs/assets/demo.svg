@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400" role="img" aria-label="Naive LLM vs Quantified Self MCP ClaimEvidence Output">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b1120"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#a78bfa"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="400" rx="18" fill="url(#bg)"/>
+  <rect x="0" y="0" width="1200" height="4" rx="2" fill="url(#accent)"/>
+
+  <!-- Top prompt bar -->
+  <g transform="translate(48, 36)">
+    <rect x="0" y="0" width="1104" height="52" rx="10" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+    <text x="20" y="32" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#38bdf8">Prompt:</text>
+    <text x="96" y="32" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="16" fill="#e2e8f0">"Why did my HRV drop 24% over the last 30 days?"</text>
+  </g>
+
+  <!-- Left card: Naive LLM -->
+  <g transform="translate(48, 112)">
+    <rect x="0" y="0" width="534" height="248" rx="14" fill="#0f172a" stroke="#7f1d1d" stroke-width="1.5"/>
+    <circle cx="26" cy="28" r="6" fill="#f87171"/>
+    <text x="42" y="33" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#fca5a5">NAIVE LLM (RAW CSV / UNCALIBRATED)</text>
+
+    <rect x="20" y="54" width="494" height="94" rx="10" fill="#111827" stroke="#1e293b" stroke-width="1"/>
+    <text x="36" y="84" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#e2e8f0">"Your HRV dropped 24% this month. This</text>
+    <text x="36" y="108" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#e2e8f0">is a significant downward trend indicating</text>
+    <text x="36" y="132" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#e2e8f0">you may be overtraining or ill."</text>
+
+    <text x="24" y="180" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#f87171">✗ No sample coverage or missing-day check</text>
+    <text x="24" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#f87171">✗ Ignores mid-month device switch (SDNN vs RMSSD)</text>
+    <text x="24" y="228" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#f87171">✗ Raw export pasted into cloud prompt context</text>
+  </g>
+
+  <!-- Right card: Quantified Self MCP -->
+  <g transform="translate(618, 112)">
+    <rect x="0" y="0" width="534" height="248" rx="14" fill="#0f172a" stroke="#065f46" stroke-width="1.5"/>
+    <circle cx="26" cy="28" r="6" fill="#34d399"/>
+    <text x="42" y="33" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" fill="#6ee7b7">QUANTIFIED SELF MCP (CLAIMEVIDENCE ENGINE)</text>
+
+    <rect x="20" y="54" width="494" height="94" rx="10" fill="#111827" stroke="#1e293b" stroke-width="1"/>
+    <text x="36" y="82" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#e2e8f0">"HRV decreased 24% over the last 30 days —</text>
+    <text x="36" y="106" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#e2e8f0">capped at suggestive (71% days logged, 5-day</text>
+    <text x="36" y="130" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" fill="#e2e8f0">gap). Source: Apple Watch."</text>
+
+    <text x="24" y="180" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#34d399">✓ Claim tier: suggestive (must_state caveats enforced)</text>
+    <text x="24" y="204" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#34d399">✓ Provenance: per-device isolation &amp; conflict check</text>
+    <text x="24" y="228" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" fill="#34d399">✓ Math runs locally in Python; optional LM Studio/Ollama</text>
+  </g>
+</svg>
