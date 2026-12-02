@@ -67,6 +67,9 @@ Export your health data directly from your iPhone:
    quantified-self-init-db export.zip --report
    ```
 
+> [!TIP]
+> To avoid manual weekly exports, see [Automated Apple Health Sync](apple-health-auto-sync.md) for iOS Shortcuts + incremental CSV sync recipes.
+
 ### 3. Android Health Connect (`--source health-connect`)
 
 Health Connect records exported to JSON via apps like *Health Data Export* can be imported directly:

@@ -38,14 +38,40 @@ A local-first Model Context Protocol (MCP) server for personal health exports (A
 
 ## ⚡ Instant Client Setup
 
-Connect Quantified Self MCP to your favorite AI assistant in seconds:
+Try it in 20 seconds with 60 days of synthetic sample data (no health export required):
 
-### Claude Desktop
+```bash
+pip install quantified-self-mcp
+quantified-self-init-db --demo
+```
 
-Add this to your Claude Desktop configuration:
-* **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
-* **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
-* **Linux**: `~/.config/Claude/claude_desktop_config.json`
+Then connect your AI client. **Storage and analytics always stay in local SQLite** — choose a **100% local model** (LM Studio / Ollama) for zero-cloud inference, or a **cloud assistant** (Claude Desktop / Cursor / Windsurf) with optional `HEALTH_PRIVATE_FIELDS` redaction:
+
+### 100% Local AI: LM Studio & Ollama (Zero Cloud Inference)
+
+* **LM Studio:** Open **Program → Install → Edit `mcp.json`** (see [LM Studio Setup Guide](docs/clients/lm-studio.md)) and load any tool-calling model (e.g., Qwen or Llama):
+
+```json
+{
+  "mcpServers": {
+    "quantified-self": {
+      "command": "uvx",
+      "args": ["quantified-self-mcp"]
+    }
+  }
+}
+```
+
+* **Ollama + Open WebUI:** Bridge stdio MCP to Open WebUI via `mcpo` (see [Open WebUI Setup Guide](docs/clients/open-webui.md)):
+
+```bash
+mcpo --port 8765 -- uvx quantified-self-mcp
+```
+Then add `http://localhost:8765` under **Settings → Tools → Add Tool Server** in Open WebUI.
+
+### Cloud Assistants (Local SQLite + Cloud LLM)
+
+* **Claude Desktop:** Add to `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on Windows, `~/.config/Claude/` on Linux):
 
 ```json
 {
@@ -59,39 +85,12 @@ Add this to your Claude Desktop configuration:
 ```
 *(Or point `"command"` to your installed `quantified-self-mcp` binary if installed via pip).*
 
-### Cursor
-
-In Cursor, navigate to **Settings → Features → MCP Servers → Add New MCP Server**, or add to `.cursor/mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "quantified-self": {
-      "command": "uvx",
-      "args": ["quantified-self-mcp"]
-    }
-  }
-}
-```
-
-### Windsurf
-
-Add to your `mcp_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "quantified-self": {
-      "command": "uvx",
-      "args": ["quantified-self-mcp"]
-    }
-  }
-}
-```
+* **Cursor:** Add to `.cursor/mcp.json` or **Settings → Features → MCP Servers → Add New MCP Server** using the same JSON block above ([Cursor Guide](docs/clients/cursor.md)).
+* **Windsurf:** Add the same JSON block to your `mcp_config.json`.
 
 > [!TIP]
-> **Need guides for LM Studio, Open WebUI, or Android Health Connect?**
-> See our step-by-step [Client Guides](docs/clients/).
+> **Need step-by-step setup for Android Health Connect or Automated Apple Health Sync?**
+> See [Client Guides](docs/clients/) and [Automated Apple Health Sync](docs/apple-health-auto-sync.md).
 
 ---
 
@@ -183,6 +182,8 @@ claim: ClaimEvidence
 ```
 
 ### Example: Naive vs. Caveated AI Response
+
+<img width="1200" height="400" alt="Naive LLM vs Quantified Self MCP ClaimEvidence Output" src="https://raw.githubusercontent.com/Thecimal/quantified-self-mcp/main/docs/assets/demo.svg" />
 
 * **Without Caveats (Naive LLM)**:
   > *"Your HRV dropped 24% over the last month. You may be overtraining."*
@@ -277,6 +278,7 @@ Deep-dive documentation and technical specs:
 
 * **[Complete Tool Catalog (20 Tools)](docs/tools.md)**
 * **[Data Import Guide (Apple Health, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)**
+* **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](docs/apple-health-auto-sync.md)**
 * **[Client Setup Guides](docs/clients/)**
 * **[Security & Threat Model](SECURITY.md)**
 * **[Contribution Guidelines](CONTRIBUTING.md)**
