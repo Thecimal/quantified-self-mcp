@@ -1,0 +1,62 @@
+{
+  "data": {
+    "metrics": [
+      {
+        "name": "step_count",
+        "units": "count",
+        "data": [
+          {
+            "qty": 8640,
+            "date": "2026-03-01 21:00:00 -0500",
+            "source": "Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "sleep_analysis",
+        "units": "hr",
+        "data": [
+          {
+            "date": "2026-03-01 07:15:00 -0500",
+            "totalSleep": 7.25,
+            "source": "Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "resting_heart_rate",
+        "units": "count/min",
+        "data": [
+          {
+            "qty": 54,
+            "date": "2026-03-01 07:15:00 -0500",
+            "source": "Apple Watch"
+          }
+        ]
+      },
+      {
+        "name": "heart_rate_variability",
+        "units": "ms",
+        "data": [
+          {
+            "qty": 51.4,
+            "date": "2026-03-01 06:30:00 -0500",
+            "source": "Apple Watch"
+          }
+        ]
+      }
+    ],
+    "workouts": [
+      {
+        "id": "hae-w1",
+        "name": "Running",
+        "start": "2026-03-01 18:00:00 -0500",
+        "end": "2026-03-01 18:40:00 -0500",
+        "duration": 2400,
+        "source": {
+          "name": "Apple Watch"
+        }
+      }
+    ]
+  }
+}

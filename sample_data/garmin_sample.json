@@ -1,0 +1,30 @@
+[
+  {
+    "calendarDate": "2026-03-01",
+    "totalSteps": 9840,
+    "restingHeartRate": 53
+  },
+  {
+    "id": 9001,
+    "calendarDate": "2026-03-01",
+    "startTimeOffsetInSeconds": 3600,
+    "deepSleepSeconds": 5400,
+    "lightSleepSeconds": 16200,
+    "remSleepSeconds": 5400,
+    "awakeSleepSeconds": 1200,
+    "validation": "DEVICE"
+  },
+  {
+    "summarizedActivitiesExport": [
+      {
+        "activityId": 50001,
+        "activityType": "running",
+        "startTimeInSeconds": 1772359200,
+        "startTimeOffsetInSeconds": 3600,
+        "duration": 2100000.0,
+        "avgHr": 152,
+        "deviceName": "Forerunner 265"
+      }
+    ]
+  }
+]
