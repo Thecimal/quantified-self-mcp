@@ -50,6 +50,12 @@ Currently supported:
   "Oura". See adapt_oura for supported shapes.
 - "google-fit" — Google Takeout Fit archive (.zip, directory, CSV, or JSON), routed through ingest.py
   with source "Google Fit". See adapt_google_fit for supported record types and deduplication.
+- "fitbit" — Fitbit Google Takeout archive (.zip, directory, JSON, or CSV), routed through ingest.py
+  with source "Fitbit". See adapt_fitbit for supported files and metrics.
+- "garmin" — Garmin Connect GDPR/bulk export (.zip, DI_CONNECT directory, JSON, or Activities.csv),
+  routed through ingest.py with source "Garmin" (or activity deviceName). See adapt_garmin.
+- "health-auto-export" — Health Auto Export (iOS) JSON payload, routed through ingest.py with per-sample
+  device provenance. See adapt_health_auto_export.
 
 Canonical ingestion contract (ingest.py): every adapter in ADAPTERS emits validated observations
 (AdaptedImport.canonical_records) via ingest.normalize_batch and aggregates only what the contract
@@ -75,7 +81,7 @@ from pathlib import Path
 from typing import IO, Any, NamedTuple
 
 from ingest import MAX_TEXT_LENGTH, CanonicalRecord, normalize_batch
-from metric_registry import metric_bounds
+from metric_registry import METRIC_KEYS, METRICS, metric_bounds
 
 
 class RowError(ValueError):
@@ -1689,8 +1695,8 @@ def _gf_parse_csv_day(row: dict[str, str], fallback_day: str | None) -> str:
     raise RowError("Google Fit CSV row has no recognizable Date or Start time")
 
 
-def _gf_iter_sources(path: Path) -> tuple[list[tuple[str, str]], list[tuple[str, Any]]]:
-    """Return (csv_texts, json_payloads) from a Google Takeout zip, directory, or single file."""
+def _iter_export_files(path: Path, label: str) -> tuple[list[tuple[str, str]], list[tuple[str, Any]]]:
+    """Return (csv_texts, json_payloads) from a zip archive, directory, or single CSV/JSON file."""
     csv_texts: list[tuple[str, str]] = []
     json_payloads: list[tuple[str, Any]] = []
 
@@ -1723,7 +1729,7 @@ def _gf_iter_sources(path: Path) -> tuple[list[tuple[str, str]], list[tuple[str,
                         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                             print(f"Skipping unreadable JSON {name} in {path}: {exc}", file=sys.stderr)
         except zipfile.BadZipFile as exc:
-            sys.exit(f"Error: couldn't read {path} as Google Takeout zip: {exc}")
+            sys.exit(f"Error: couldn't read {path} as {label} zip: {exc}")
         return csv_texts, json_payloads
 
     if path.suffix.lower() == ".csv":
@@ -1734,10 +1740,15 @@ def _gf_iter_sources(path: Path) -> tuple[list[tuple[str, str]], list[tuple[str,
         try:
             json_payloads.append((path.name, json.loads(path.read_text(encoding="utf-8"))))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            sys.exit(f"Error: couldn't read {path} as Google Fit JSON: {exc}")
+            sys.exit(f"Error: couldn't read {path} as {label} JSON: {exc}")
         return csv_texts, json_payloads
 
-    sys.exit(f"Error: unsupported Google Fit file type {path.suffix!r} (expected .zip, .csv, .json, or directory)")
+    sys.exit(f"Error: unsupported {label} file type {path.suffix!r} (expected .zip, .csv, .json, or directory)")
+
+
+def _gf_iter_sources(path: Path) -> tuple[list[tuple[str, str]], list[tuple[str, Any]]]:
+    """Return (csv_texts, json_payloads) from a Google Takeout zip, directory, or single file."""
+    return _iter_export_files(path, "Google Fit")
 
 
 class _GfCandidate(NamedTuple):
@@ -2111,6 +2122,841 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
     )
 
 
+_WALL_DATETIME_FORMATS = (
+    "%Y-%m-%d %H:%M:%S %z",
+    "%Y-%m-%d %H:%M:%S",
+    "%m/%d/%y %H:%M:%S",
+    "%m/%d/%Y %H:%M:%S",
+    "%Y-%m-%d",
+    "%m/%d/%y",
+    "%m/%d/%Y",
+)
+
+
+def _parse_wall_datetime(raw: Any, what: str) -> tuple[str, str | None]:
+    """Parse an ISO 8601 or provider datetime string into (naive_local_iso, utc_offset_or_none)."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise RowError(f"{what} is missing timestamp")
+    text = raw.strip()
+    with contextlib.suppress(ValueError):
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            tz = _format_utc_offset(dt.utcoffset())
+            return dt.replace(tzinfo=None).isoformat(timespec="seconds"), tz
+        return dt.isoformat(timespec="seconds"), None
+    for fmt in _WALL_DATETIME_FORMATS:
+        with contextlib.suppress(ValueError):
+            dt = datetime.strptime(text, fmt)
+            tz = _format_utc_offset(dt.utcoffset()) if dt.tzinfo is not None else None
+            return dt.replace(tzinfo=None).isoformat(timespec="seconds"), tz
+    raise RowError(f"{what} has unparseable timestamp {raw!r}")
+
+
+def _rollup_canonical_records(
+    canonical_records: Sequence[CanonicalRecord],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Aggregate accepted CanonicalRecords into daily rows and ordered present_columns."""
+    by_day: dict[str, dict[str, list[tuple[str, int, float]]]] = defaultdict(lambda: defaultdict(list))
+    present_set: set[str] = set()
+    for idx, rec in enumerate(canonical_records):
+        by_day[rec.timestamp[:10]][rec.metric].append((rec.timestamp, idx, rec.value))
+        present_set.add(rec.metric)
+
+    rows: list[dict[str, Any]] = []
+    for day in sorted(by_day):
+        day_metrics = by_day[day]
+        row: dict[str, Any] = {"date": day}
+        for key in METRIC_KEYS:
+            items = day_metrics.get(key)
+            if not items:
+                continue
+            defn = METRICS[key]
+            if defn.aggregation == "sum":
+                agg = sum(v for _, _, v in items)
+            elif defn.aggregation == "mean":
+                agg = sum(v for _, _, v in items) / len(items)
+            else:
+                _, _, agg = max(items, key=lambda item: (item[0], item[1]))
+            if defn.value_type == "int":
+                row[key] = int(round(agg))
+            elif key == "hrv_ms":
+                row[key] = round(agg, 1)
+            else:
+                row[key] = round(agg, 2)
+        rows.append(row)
+
+    present_columns = [key for key in METRIC_KEYS if key in present_set]
+    return rows, present_columns
+
+
+def _finalize_canonical_import(
+    pending_raws: list[dict[str, Any]],
+    pending_indices: list[int],
+    skipped: int,
+    unsupported_types: dict[str, int],
+    label: str,
+    path: Path,
+) -> AdaptedImport:
+    accepted, batch_skipped = _validate_record_observations(
+        pending_raws,
+        pending_indices,
+        lambda _idx, reason: print(f"Skipping a {label} record in {path}: {reason}", file=sys.stderr),
+    )
+    skipped += batch_skipped
+    canonical_records = [canonical for _, canonical in accepted]
+    canonical_records.sort(key=lambda c: (c.timestamp, c.metric, c.value, c.source_record_id or ""))
+    raw_measurements = [_canonical_to_raw(c) for c in canonical_records]
+    rows, present_columns = _rollup_canonical_records(canonical_records)
+    return AdaptedImport(
+        rows=rows,
+        present_columns=present_columns,
+        skipped=skipped,
+        raw_measurements=raw_measurements,
+        unsupported_types=unsupported_types,
+        canonical_records=canonical_records,
+    )
+
+
+_FITBIT_SOURCE = "Fitbit"
+_FITBIT_LOG_PREFIX = "Fitbit"
+
+
+def _fitbit_record_id(kind: str, raw_id: Any) -> str | None:
+    if raw_id is None:
+        return None
+    rid = str(raw_id).strip()
+    if not rid:
+        return None
+    value = f"{_FITBIT_LOG_PREFIX}/{kind}:{rid}"
+    return value if len(value) <= MAX_TEXT_LENGTH else None
+
+
+def _fitbit_record_list(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [r for r in payload if isinstance(r, dict)]
+    if isinstance(payload, dict):
+        for key in ("records", "data", "activities", "sleep", "weight"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                return [r for r in val if isinstance(r, dict)]
+        if any(k in payload for k in ("dateTime", "dateOfSleep", "activityName", "weight")):
+            return [payload]
+    return []
+
+
+def adapt_fitbit(path: Path) -> AdaptedImport:
+    """Parse a Fitbit Google Takeout export (.zip, extracted directory, .json, or .csv).
+
+    Supports Fitbit Global Export JSON files (`steps-*.json`, `sleep-*.json`,
+    `resting_heart_rate-*.json`, `heart_rate-*.json`, `weight-*.json`, `exercise-*.json`)
+    as well as newer Google Health / Fitbit Takeout CSV summaries (`Daily Heart Rate
+    Variability Summary*.csv`, `Heart Rate Variability Details*.csv`,
+    `daily_resting_heart_rate.csv`).
+
+    All observations are validated through the canonical ingestion contract
+    (ingest.normalize_batch) before daily aggregation, with source "Fitbit".
+    """
+    csv_texts, json_payloads = _iter_export_files(path, _FITBIT_SOURCE)
+    if not csv_texts and not json_payloads:
+        raise RowError(f"no Fitbit CSV or JSON files found in {path}")
+
+    pending_raws: list[dict[str, Any]] = []
+    pending_indices: list[int] = []
+    skipped = 0
+    unsupported_types: defaultdict[str, int] = defaultdict(int)
+    next_rec_idx = 0
+
+    def queue_obs(
+        rec_idx: int,
+        metric: str,
+        ts: str,
+        value: float | int,
+        unit: str,
+        tz: str | None = None,
+        record_id: str | None = None,
+    ) -> None:
+        pending_raws.append(
+            {
+                "metric": metric,
+                "timestamp": ts,
+                "value": value,
+                "unit": unit,
+                "source": _FITBIT_SOURCE,
+                "source_record_id": record_id,
+                "timezone": tz,
+            }
+        )
+        pending_indices.append(rec_idx)
+
+    for name, payload in json_payloads:
+        low_name = name.lower()
+        records = _fitbit_record_list(payload)
+        for rec in records:
+            rec_idx = next_rec_idx
+            next_rec_idx += 1
+            try:
+                # 1. Sleep (sleep-*.json)
+                if "dateOfSleep" in rec and "minutesAsleep" in rec:
+                    day = rec.get("dateOfSleep")
+                    if not isinstance(day, str) or len(day) != 10:
+                        raise RowError(f"{name} sleep record missing valid dateOfSleep")
+                    mins_asleep = _finite_float(rec["minutesAsleep"], f"{name} minutesAsleep")
+                    if mins_asleep <= 0:
+                        continue
+                    end_raw = rec.get("endTime")
+                    ts, tz = (
+                        _parse_wall_datetime(end_raw, f"{name} endTime")
+                        if isinstance(end_raw, str) and end_raw.strip()
+                        else (f"{day}T12:00:00", None)
+                    )
+                    if ts[:10] != day:
+                        ts = f"{day}T12:00:00"
+                    queue_obs(
+                        rec_idx,
+                        "sleep_hours",
+                        ts,
+                        round(mins_asleep / 60.0, 2),
+                        "h",
+                        tz=tz,
+                        record_id=_fitbit_record_id("sleep", rec.get("logId")),
+                    )
+                    continue
+
+                # 2. Exercise (exercise-*.json)
+                if "activityName" in rec and ("activeDuration" in rec or "duration" in rec):
+                    dur_raw = rec.get("activeDuration")
+                    if dur_raw is None or dur_raw == 0:
+                        dur_raw = rec.get("duration")
+                    dur_ms = _finite_float(dur_raw, f"{name} duration")
+                    if dur_ms <= 0:
+                        continue
+                    start_raw = rec.get("startTime") or rec.get("originalStartTime")
+                    ts, tz = _parse_wall_datetime(start_raw, f"{name} startTime")
+                    queue_obs(
+                        rec_idx,
+                        "workout_minutes",
+                        ts,
+                        int(round(dur_ms / 60_000.0)),
+                        "min",
+                        tz=tz,
+                        record_id=_fitbit_record_id("exercise", rec.get("logId")),
+                    )
+                    continue
+
+                # 3. Weight (weight-*.json)
+                if "weight" in rec and ("date" in rec or "dateTime" in rec):
+                    date_part = rec.get("dateTime") or rec.get("date")
+                    time_part = rec.get("time")
+                    ts_input = (
+                        f"{date_part} {time_part}"
+                        if isinstance(date_part, str) and isinstance(time_part, str) and time_part.strip()
+                        else date_part
+                    )
+                    ts, tz = _parse_wall_datetime(ts_input, f"{name} weight date")
+                    raw_weight = _finite_float(rec["weight"], f"{name} weight")
+                    unit_raw = str(rec.get("unit") or "kg").strip().lower()
+                    weight_kg = _weight_to_kg(raw_weight, unit_raw, f"{name} weight")
+                    queue_obs(
+                        rec_idx,
+                        "weight_kg",
+                        ts,
+                        round(weight_kg, 2),
+                        "kg",
+                        tz=tz,
+                        record_id=_fitbit_record_id("weight", rec.get("logId")),
+                    )
+                    continue
+
+                # 4. dateTime + value shapes (steps, resting_heart_rate, heart_rate, hrv)
+                if "dateTime" in rec and "value" in rec:
+                    ts, tz = _parse_wall_datetime(rec["dateTime"], f"{name} dateTime")
+                    val = rec["value"]
+                    if isinstance(val, dict):
+                        if "bpm" in val:
+                            bpm = _finite_float(val["bpm"], f"{name} bpm")
+                            queue_obs(rec_idx, "heart_rate", ts, int(round(bpm)), "bpm", tz=tz)
+                        elif "rmssd" in val:
+                            rmssd = _finite_float(val["rmssd"], f"{name} rmssd")
+                            queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz)
+                        elif "value" in val:
+                            rhr = _finite_float(val["value"], f"{name} resting_heart_rate")
+                            if val.get("date") is None and rhr == 0:
+                                continue
+                            queue_obs(rec_idx, "resting_heart_rate", ts, int(round(rhr)), "bpm", tz=tz)
+                        else:
+                            unsupported_types[name] += 1
+                    elif "resting_heart_rate" in low_name:
+                        rhr = _finite_float(val, f"{name} resting_heart_rate")
+                        if rhr == 0:
+                            continue
+                        queue_obs(rec_idx, "resting_heart_rate", ts, int(round(rhr)), "bpm", tz=tz)
+                    elif "heart_rate" in low_name:
+                        bpm = _finite_float(val, f"{name} heart_rate")
+                        queue_obs(rec_idx, "heart_rate", ts, int(round(bpm)), "bpm", tz=tz)
+                    elif "hrv" in low_name:
+                        rmssd = _finite_float(val, f"{name} hrv")
+                        queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz)
+                    else:
+                        steps = _finite_float(val, f"{name} steps")
+                        queue_obs(rec_idx, "steps", ts, int(round(steps)), "count", tz=tz)
+                    continue
+
+                unsupported_types[name] += 1
+            except (TypeError, ValueError, RowError) as exc:
+                print(f"Skipping a Fitbit record in {name}: {exc}", file=sys.stderr)
+                skipped += 1
+
+    for name, text in csv_texts:
+        reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames:
+            continue
+        for raw_row in reader:
+            rec_idx = next_rec_idx
+            next_rec_idx += 1
+            try:
+                lowered = {k.strip().lower(): (v or "").strip() for k, v in raw_row.items() if k}
+                ts_raw = (
+                    lowered.get("timestamp")
+                    or lowered.get("datetime")
+                    or lowered.get("date")
+                    or lowered.get("dateofsleep")
+                )
+                if not ts_raw:
+                    raise RowError(f"{name} CSV row missing timestamp/date")
+                ts, tz = _parse_wall_datetime(ts_raw, f"{name} CSV timestamp")
+                matched = False
+
+                if lowered.get("rmssd"):
+                    rmssd = _finite_float(lowered["rmssd"], f"{name} rmssd")
+                    queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz)
+                    matched = True
+
+                rhr_raw = lowered.get("restingheartrate") or lowered.get("resting heart rate")
+                if not rhr_raw and "resting" in name.lower() and lowered.get("value"):
+                    rhr_raw = lowered["value"]
+                if not rhr_raw and "resting" in name.lower() and lowered.get("bpm"):
+                    rhr_raw = lowered["bpm"]
+                if rhr_raw:
+                    rhr = _finite_float(rhr_raw, f"{name} resting_heart_rate")
+                    if rhr > 0:
+                        queue_obs(rec_idx, "resting_heart_rate", ts, int(round(rhr)), "bpm", tz=tz)
+                    matched = True
+
+                if lowered.get("steps"):
+                    steps = _finite_float(lowered["steps"], f"{name} steps")
+                    queue_obs(rec_idx, "steps", ts, int(round(steps)), "count", tz=tz)
+                    matched = True
+
+                if lowered.get("minutes asleep"):
+                    mins = _finite_float(lowered["minutes asleep"], f"{name} minutes asleep")
+                    if mins > 0:
+                        queue_obs(rec_idx, "sleep_hours", ts, round(mins / 60.0, 2), "h", tz=tz)
+                    matched = True
+
+                if not matched:
+                    unsupported_types[name] += 1
+            except (TypeError, ValueError, RowError) as exc:
+                print(f"Skipping a Fitbit CSV row in {name}: {exc}", file=sys.stderr)
+                skipped += 1
+
+    if not pending_raws and skipped == 0:
+        raise RowError(f"no recognized Fitbit records found in {path}")
+
+    return _finalize_canonical_import(pending_raws, pending_indices, skipped, dict(unsupported_types), "Fitbit", path)
+
+
+_GARMIN_SOURCE = "Garmin"
+
+
+def _garmin_epoch_to_local(
+    raw_epoch: Any, offset_seconds: Any, what: str, *, is_millis: bool
+) -> tuple[str, str | None]:
+    val = _finite_float(raw_epoch, what)
+    if val <= 0:
+        raise RowError(f"{what} must be positive epoch timestamp, got {raw_epoch!r}")
+    secs = val / 1000.0 if is_millis else val
+    if offset_seconds is not None:
+        offset_s = int(_finite_float(offset_seconds, f"{what} offset"))
+        dt = datetime.fromtimestamp(secs + offset_s, tz=timezone.utc).replace(tzinfo=None)
+        return dt.isoformat(timespec="seconds"), _format_utc_offset(timedelta(seconds=offset_s))
+    dt = datetime.fromtimestamp(secs, tz=timezone.utc).astimezone()
+    return dt.replace(tzinfo=None).isoformat(timespec="seconds"), _format_utc_offset(dt.utcoffset())
+
+
+def _garmin_hms_to_minutes(raw: str, what: str) -> int:
+    text = raw.strip()
+    parts = text.split(":")
+    if len(parts) == 3:
+        h, m, s = (_finite_float(p, what) for p in parts)
+        return int(round(h * 60.0 + m + s / 60.0))
+    if len(parts) == 2:
+        m, s = (_finite_float(p, what) for p in parts)
+        return int(round(m + s / 60.0))
+    raise RowError(f"{what} has unparseable duration {raw!r}")
+
+
+def _garmin_extract_records(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        out: list[dict[str, Any]] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("summarizedActivitiesExport"), list):
+                out.extend(r for r in item["summarizedActivitiesExport"] if isinstance(r, dict))
+            else:
+                out.append(item)
+        return out
+    if isinstance(payload, dict):
+        for key in ("summarizedActivitiesExport", "records", "data", "userBioMetrics"):
+            val = payload.get(key)
+            if isinstance(val, list):
+                return [r for r in val if isinstance(r, dict)]
+        return [payload]
+    return []
+
+
+def adapt_garmin(path: Path) -> AdaptedImport:
+    """Parse a Garmin Connect GDPR/bulk export (.zip, DI_CONNECT directory, .json, or .csv).
+
+    Supports:
+    - `UDSFile_*.json` daily wellness summaries (`totalSteps`, `restingHeartRate`)
+    - `*_sleepData.json` sleep blocks (asleep stages summed into `sleep_hours`)
+    - `*summarizedActivities.json` workouts (`workout_minutes`, `heart_rate`, `deviceName` source)
+    - `*_wellnessActivities.json` / biometric records (`hrv_ms`, `weight_kg` from grams)
+    - Garmin Connect `Activities.csv` (`Time` / `Moving Time` -> `workout_minutes`, `Avg HR` -> `heart_rate`)
+
+    All observations are validated through `ingest.normalize_batch` with source "Garmin"
+    (or activity `deviceName` when provided).
+    """
+    csv_texts, json_payloads = _iter_export_files(path, _GARMIN_SOURCE)
+    if not csv_texts and not json_payloads:
+        raise RowError(f"no Garmin CSV or JSON files found in {path}")
+
+    pending_raws: list[dict[str, Any]] = []
+    pending_indices: list[int] = []
+    skipped = 0
+    unsupported_types: defaultdict[str, int] = defaultdict(int)
+    next_rec_idx = 0
+
+    def queue_obs(
+        rec_idx: int,
+        metric: str,
+        ts: str,
+        value: float | int,
+        unit: str,
+        source: str = _GARMIN_SOURCE,
+        tz: str | None = None,
+        record_id: str | None = None,
+    ) -> None:
+        pending_raws.append(
+            {
+                "metric": metric,
+                "timestamp": ts,
+                "value": value,
+                "unit": unit,
+                "source": source,
+                "source_record_id": record_id,
+                "timezone": tz,
+            }
+        )
+        pending_indices.append(rec_idx)
+
+    for name, payload in json_payloads:
+        for rec in _garmin_extract_records(payload):
+            rec_idx = next_rec_idx
+            next_rec_idx += 1
+            try:
+                raw_dto = rec.get("dailySleepDTO")
+                inner: dict[str, Any] = raw_dto if isinstance(raw_dto, dict) else rec
+
+                # 1. Sleep records (*_sleepData.json)
+                if any(
+                    k in inner
+                    for k in (
+                        "deepSleepSeconds",
+                        "deepSleepDurationInSeconds",
+                        "lightSleepSeconds",
+                        "lightSleepDurationInSeconds",
+                        "remSleepSeconds",
+                        "remSleepDurationInSeconds",
+                        "sleepTimeSeconds",
+                    )
+                ):
+                    if str(inner.get("validation") or "").upper() == "OFF_WRIST":
+                        continue
+                    day = inner.get("calendarDate")
+                    if not isinstance(day, str) or len(day) != 10:
+                        raise RowError(f"{name} sleep record missing calendarDate")
+                    stage_secs = 0.0
+                    has_stages = False
+                    for key in (
+                        "deepSleepSeconds",
+                        "deepSleepDurationInSeconds",
+                        "lightSleepSeconds",
+                        "lightSleepDurationInSeconds",
+                        "remSleepSeconds",
+                        "remSleepDurationInSeconds",
+                    ):
+                        if inner.get(key) is not None:
+                            stage_secs += _finite_float(inner[key], f"{name} {key}")
+                            has_stages = True
+                    if not has_stages and inner.get("sleepTimeSeconds") is not None:
+                        stage_secs = _finite_float(inner["sleepTimeSeconds"], f"{name} sleepTimeSeconds")
+                    if stage_secs <= 0:
+                        continue
+                    offset = inner.get("startTimeOffsetInSeconds")
+                    tz = (
+                        _format_utc_offset(timedelta(seconds=int(offset)))
+                        if isinstance(offset, (int, float))
+                        else None
+                    )
+                    sid = inner.get("id") or day
+                    queue_obs(
+                        rec_idx,
+                        "sleep_hours",
+                        f"{day}T12:00:00",
+                        round(stage_secs / 3600.0, 2),
+                        "h",
+                        tz=tz,
+                        record_id=f"Garmin/sleep:{sid}"[:MAX_TEXT_LENGTH],
+                    )
+                    continue
+
+                # 2. Summarized activities (*summarizedActivities.json)
+                if any(k in rec for k in ("activityId", "summaryId", "activityType")):
+                    src = str(rec.get("deviceName") or "").strip() or _GARMIN_SOURCE
+                    offset = rec.get("startTimeOffsetInSeconds")
+                    if rec.get("startTimeInSeconds") is not None:
+                        ts, tz = _garmin_epoch_to_local(
+                            rec["startTimeInSeconds"], offset, f"{name} startTimeInSeconds", is_millis=False
+                        )
+                    elif rec.get("beginTimestamp") is not None:
+                        ts, tz = _garmin_epoch_to_local(
+                            rec["beginTimestamp"], offset, f"{name} beginTimestamp", is_millis=True
+                        )
+                    elif rec.get("startTimeGmt") is not None:
+                        if isinstance(rec["startTimeGmt"], (int, float)):
+                            ts, tz = _garmin_epoch_to_local(
+                                rec["startTimeGmt"], offset, f"{name} startTimeGmt", is_millis=True
+                            )
+                        else:
+                            ts, tz = _parse_wall_datetime(rec["startTimeGmt"], f"{name} startTimeGmt")
+                    elif rec.get("startTimeLocal") is not None:
+                        ts, tz = _parse_wall_datetime(rec["startTimeLocal"], f"{name} startTimeLocal")
+                    else:
+                        raise RowError(f"{name} activity missing start timestamp")
+
+                    if rec.get("durationInSeconds") is not None:
+                        mins = int(round(_finite_float(rec["durationInSeconds"], f"{name} durationInSeconds") / 60.0))
+                    elif rec.get("duration") is not None:
+                        mins = int(round(_finite_float(rec["duration"], f"{name} duration") / 60_000.0))
+                    else:
+                        mins = 0
+                    aid = rec.get("activityId") or rec.get("summaryId")
+                    if mins > 0:
+                        rid = f"Garmin/activity:{aid}"[:MAX_TEXT_LENGTH] if aid is not None else None
+                        queue_obs(rec_idx, "workout_minutes", ts, mins, "min", source=src, tz=tz, record_id=rid)
+                    avg_hr = rec.get("averageHeartRateInBeatsPerMinute") or rec.get("averageHR") or rec.get("avgHr")
+                    if avg_hr is not None:
+                        hr_val = int(round(_finite_float(avg_hr, f"{name} avg_hr")))
+                        hr_rid = f"Garmin/activity_hr:{aid}"[:MAX_TEXT_LENGTH] if aid is not None else None
+                        queue_obs(rec_idx, "heart_rate", ts, hr_val, "bpm", source=src, tz=tz, record_id=hr_rid)
+                    continue
+
+                # 3. Daily summaries (UDSFile_*.json)
+                if "calendarDate" in rec and any(
+                    k in rec for k in ("totalSteps", "restingHeartRate", "currentDayRestingHeartRate")
+                ):
+                    day_raw = rec.get("calendarDate")
+                    day = day_raw.get("date") if isinstance(day_raw, dict) else day_raw
+                    if not isinstance(day, str) or len(day) != 10:
+                        raise RowError(f"{name} UDS summary missing calendarDate")
+                    ts = f"{day}T12:00:00"
+                    if rec.get("totalSteps") is not None:
+                        steps = int(round(_finite_float(rec["totalSteps"], f"{name} totalSteps")))
+                        queue_obs(rec_idx, "steps", ts, steps, "count", record_id=f"Garmin/uds_steps:{day}")
+                    rhr_raw = rec.get("restingHeartRate")
+                    if rhr_raw is None:
+                        rhr_raw = rec.get("currentDayRestingHeartRate")
+                    if rhr_raw is not None:
+                        rhr = int(round(_finite_float(rhr_raw, f"{name} restingHeartRate")))
+                        queue_obs(rec_idx, "resting_heart_rate", ts, rhr, "bpm", record_id=f"Garmin/uds_rhr:{day}")
+                    continue
+
+                # 4. Biometric / weight / wellness HRV records
+                matched = False
+                if rec.get("weight") is not None and (
+                    rec.get("calendarDate") is not None or rec.get("timestampGMT") is not None
+                ):
+                    ts_raw = rec.get("calendarDate") if rec.get("calendarDate") is not None else rec.get("timestampGMT")
+                    if isinstance(ts_raw, (int, float)):
+                        ts, tz = _garmin_epoch_to_local(ts_raw, None, f"{name} weight timestampGMT", is_millis=True)
+                    else:
+                        ts, tz = _parse_wall_datetime(str(ts_raw), f"{name} weight timestamp")
+                    raw_w = _finite_float(rec["weight"], f"{name} weight")
+                    # Garmin biometric JSON stores weight in grams (e.g., 72500.0)
+                    weight_kg = raw_w / 1000.0 if raw_w > 500 else raw_w
+                    pk = rec.get("samplePk")
+                    rid = f"Garmin/weight:{pk}"[:MAX_TEXT_LENGTH] if pk is not None else None
+                    queue_obs(rec_idx, "weight_kg", ts, round(weight_kg, 2), "kg", tz=tz, record_id=rid)
+                    matched = True
+
+                hrv_raw = rec.get("hrvValue") or rec.get("rmssd") or rec.get("lastNightAvg")
+                if hrv_raw is not None and (
+                    rec.get("calendarDate") is not None or rec.get("startTimeGmt") is not None
+                ):
+                    ts_raw = rec.get("startTimeGmt") if rec.get("startTimeGmt") is not None else rec.get("calendarDate")
+                    if isinstance(ts_raw, (int, float)):
+                        ts, tz = _garmin_epoch_to_local(ts_raw, None, f"{name} hrv startTimeGmt", is_millis=True)
+                    else:
+                        ts, tz = _parse_wall_datetime(str(ts_raw), f"{name} hrv timestamp")
+                    hrv = _finite_float(hrv_raw, f"{name} hrv")
+                    queue_obs(rec_idx, "hrv_ms", ts, round(hrv, 1), "ms", tz=tz)
+                    matched = True
+
+                if not matched:
+                    unsupported_types[name] += 1
+            except (TypeError, ValueError, RowError) as exc:
+                print(f"Skipping a Garmin record in {name}: {exc}", file=sys.stderr)
+                skipped += 1
+
+    for name, text in csv_texts:
+        reader = csv.DictReader(io.StringIO(text))
+        if not reader.fieldnames:
+            continue
+        for raw_row in reader:
+            rec_idx = next_rec_idx
+            next_rec_idx += 1
+            try:
+                lowered = {k.strip().lower(): (v or "").strip() for k, v in raw_row.items() if k}
+                date_raw = lowered.get("date")
+                if not date_raw:
+                    unsupported_types[name] += 1
+                    continue
+                ts, tz = _parse_wall_datetime(date_raw, f"{name} CSV Date")
+                matched = False
+                dur_raw = lowered.get("moving time") or lowered.get("time")
+                if dur_raw and dur_raw != "--":
+                    mins = _garmin_hms_to_minutes(dur_raw, f"{name} Time")
+                    if mins > 0:
+                        queue_obs(rec_idx, "workout_minutes", ts, mins, "min", tz=tz)
+                    matched = True
+                hr_raw = lowered.get("avg hr")
+                if hr_raw and hr_raw != "--":
+                    hr = int(round(_finite_float(hr_raw, f"{name} Avg HR")))
+                    queue_obs(rec_idx, "heart_rate", ts, hr, "bpm", tz=tz)
+                    matched = True
+                if not matched:
+                    unsupported_types[name] += 1
+            except (TypeError, ValueError, RowError) as exc:
+                print(f"Skipping a Garmin CSV row in {name}: {exc}", file=sys.stderr)
+                skipped += 1
+
+    if not pending_raws and skipped == 0:
+        raise RowError(f"no recognized Garmin records found in {path}")
+
+    return _finalize_canonical_import(pending_raws, pending_indices, skipped, dict(unsupported_types), "Garmin", path)
+
+
+_HAE_SOURCE = "Health Auto Export"
+_FL_OZ_TO_ML = 29.5735295625
+_HAE_METRIC_MAP: dict[str, tuple[str, str]] = {
+    "step_count": ("steps", "count"),
+    "sleep_analysis": ("sleep_hours", "h"),
+    "resting_heart_rate": ("resting_heart_rate", "bpm"),
+    "heart_rate": ("heart_rate", "bpm"),
+    "heart_rate_variability": ("hrv_ms", "ms"),
+    "weight_body_mass": ("weight_kg", "kg"),
+    "body_mass": ("weight_kg", "kg"),
+    "apple_exercise_time": ("workout_minutes", "min"),
+    "dietary_water": ("water_ml", "mL"),
+}
+
+
+def _hae_convert_value(canonical_metric: str, val: float, unit_raw: str, what: str) -> float | int:
+    unit = unit_raw.strip().lower()
+    if canonical_metric == "weight_kg":
+        return round(_weight_to_kg(val, unit, what), 2)
+    if canonical_metric == "water_ml":
+        if unit in _LITER_UNITS:
+            return int(round(val * 1000.0))
+        if unit in {"fl_oz_us", "fl oz", "fl_oz", "oz"}:
+            return int(round(val * _FL_OZ_TO_ML))
+        if unit in _ML_UNITS:
+            return int(round(val))
+        raise RowError(f"{what} has unsupported water unit {unit_raw!r}")
+    if canonical_metric in {"steps", "resting_heart_rate", "heart_rate", "workout_minutes"}:
+        return int(round(val))
+    if canonical_metric == "hrv_ms":
+        return round(val, 1)
+    return round(val, 2)
+
+
+def adapt_health_auto_export(path: Path) -> AdaptedImport:
+    """Parse JSON produced by the iOS Health Auto Export app (`--source health-auto-export`).
+
+    Reads `{"data": {"metrics": [...], "workouts": [...]}}` payloads. Maps supported
+    HealthKit snake_case metrics (`step_count`, `sleep_analysis`, `resting_heart_rate`,
+    `heart_rate`, `heart_rate_variability`, `weight_body_mass`/`body_mass`,
+    `apple_exercise_time`, `dietary_water`) and `workouts`, preserves per-sample
+    `source` and UTC offset, and deduplicates `apple_exercise_time` against `workouts`
+    when both exist for the same day.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        sys.exit(f"Error: couldn't read {path} as Health Auto Export JSON: {exc}")
+
+    if not isinstance(payload, dict):
+        raise RowError("Health Auto Export JSON root must be an object")
+    raw_data = payload.get("data")
+    root: dict[str, Any] = raw_data if isinstance(raw_data, dict) else payload
+    metrics_list = root.get("metrics") or []
+    workouts_list = root.get("workouts") or []
+    if not isinstance(metrics_list, list) or not isinstance(workouts_list, list):
+        raise RowError("Health Auto Export JSON must contain 'metrics' and/or 'workouts' arrays")
+    if not metrics_list and not workouts_list:
+        raise RowError(f"no metrics or workouts found in Health Auto Export file {path}")
+
+    pending_raws: list[dict[str, Any]] = []
+    pending_indices: list[int] = []
+    exercise_time_candidates: list[dict[str, Any]] = []
+    skipped = 0
+    unsupported_types: defaultdict[str, int] = defaultdict(int)
+    next_rec_idx = 0
+
+    for workout in workouts_list:
+        rec_idx = next_rec_idx
+        next_rec_idx += 1
+        if not isinstance(workout, dict):
+            skipped += 1
+            continue
+        try:
+            start_raw = workout.get("start") or workout.get("date")
+            ts, tz = _parse_wall_datetime(start_raw, "Health Auto Export workout start")
+            dur_s = _finite_float(workout.get("duration"), "Health Auto Export workout duration")
+            if dur_s <= 0:
+                continue
+            src_obj = workout.get("source")
+            if isinstance(src_obj, dict):
+                src = str(src_obj.get("name") or "").strip() or _HAE_SOURCE
+            elif isinstance(src_obj, str):
+                src = src_obj.strip() or _HAE_SOURCE
+            else:
+                src = _HAE_SOURCE
+            wid = workout.get("id")
+            rid = f"HealthAutoExport/workout:{wid}"[:MAX_TEXT_LENGTH] if isinstance(wid, str) and wid.strip() else None
+            pending_raws.append(
+                {
+                    "metric": "workout_minutes",
+                    "timestamp": ts,
+                    "value": int(round(dur_s / 60.0)),
+                    "unit": "min",
+                    "source": src,
+                    "source_record_id": rid,
+                    "timezone": tz,
+                }
+            )
+            pending_indices.append(rec_idx)
+        except (TypeError, ValueError, RowError) as exc:
+            print(f"Skipping a Health Auto Export workout in {path}: {exc}", file=sys.stderr)
+            skipped += 1
+
+    for block in metrics_list:
+        if not isinstance(block, dict):
+            skipped += 1
+            continue
+        m_name = str(block.get("name") or "").strip().lower()
+        unit_default = str(block.get("units") or "")
+        samples = block.get("data")
+        if not isinstance(samples, list):
+            continue
+        mapped = _HAE_METRIC_MAP.get(m_name)
+        if mapped is None:
+            if m_name:
+                unsupported_types[m_name] += len(samples)
+            continue
+        canonical_metric, canonical_unit = mapped
+
+        for sample in samples:
+            rec_idx = next_rec_idx
+            next_rec_idx += 1
+            if not isinstance(sample, dict):
+                skipped += 1
+                continue
+            try:
+                ts, tz = _parse_wall_datetime(sample.get("date"), f"{m_name} date")
+                src = str(sample.get("source") or "").strip() or _HAE_SOURCE
+                if canonical_metric == "sleep_hours":
+                    raw_val = sample.get("qty")
+                    if raw_val is None:
+                        raw_val = sample.get("totalSleep")
+                    if raw_val is None:
+                        raw_val = sample.get("asleep")
+                    if raw_val is None and any(k in sample for k in ("core", "deep", "rem")):
+                        raw_val = sum(
+                            _finite_float(sample.get(k) or 0.0, f"{m_name} {k}") for k in ("core", "deep", "rem")
+                        )
+                    val = _finite_float(raw_val, f"{m_name} sleep value")
+                    if unit_default.strip().lower() in {"min", "minute", "minutes"}:
+                        val = val / 60.0
+                    elif unit_default.strip().lower() in {"s", "sec", "second", "seconds"}:
+                        val = val / 3600.0
+                else:
+                    val = _finite_float(sample.get("qty"), f"{m_name} qty")
+
+                converted = _hae_convert_value(canonical_metric, val, unit_default, m_name)
+                obs = {
+                    "metric": canonical_metric,
+                    "timestamp": ts,
+                    "value": converted,
+                    "unit": canonical_unit,
+                    "source": src,
+                    "timezone": tz,
+                }
+                if m_name == "apple_exercise_time":
+                    exercise_time_candidates.append(obs)
+                else:
+                    pending_raws.append(obs)
+                    pending_indices.append(rec_idx)
+            except (TypeError, ValueError, RowError) as exc:
+                print(f"Skipping a Health Auto Export sample ({m_name}) in {path}: {exc}", file=sys.stderr)
+                skipped += 1
+
+    accepted_primary, primary_skipped = _validate_record_observations(
+        pending_raws,
+        pending_indices,
+        lambda _idx, reason: print(f"Skipping a {_HAE_SOURCE} record in {path}: {reason}", file=sys.stderr),
+    )
+    skipped += primary_skipped
+    accepted_workout_days = {
+        canonical.timestamp[:10] for _, canonical in accepted_primary if canonical.metric == "workout_minutes"
+    }
+
+    fallback_raws = [obs for obs in exercise_time_candidates if obs["timestamp"][:10] not in accepted_workout_days]
+    accepted_fallback, fallback_skipped = _validate_record_observations(
+        fallback_raws,
+        list(range(len(fallback_raws))),
+        lambda _idx, reason: print(f"Skipping a {_HAE_SOURCE} record in {path}: {reason}", file=sys.stderr),
+    )
+    skipped += fallback_skipped
+
+    canonical_records = [canonical for _, canonical in accepted_primary] + [
+        canonical for _, canonical in accepted_fallback
+    ]
+    canonical_records.sort(key=lambda c: (c.timestamp, c.metric, c.value, c.source_record_id or ""))
+    raw_measurements = [_canonical_to_raw(c) for c in canonical_records]
+    rows, present_columns = _rollup_canonical_records(canonical_records)
+    return AdaptedImport(
+        rows=rows,
+        present_columns=present_columns,
+        skipped=skipped,
+        raw_measurements=raw_measurements,
+        unsupported_types=dict(unsupported_types),
+        canonical_records=canonical_records,
+    )
+
+
 def detect_adapter(path: Path) -> str:
     """Best-effort guess at which adapter a source file needs, by file
     extension (or zip contents for an Apple Health export.zip). Only used for
@@ -2137,4 +2983,7 @@ ADAPTERS: dict[str, Callable[[Path], AdaptedImport]] = {
     "google-fit": adapt_google_fit,
     "whoop": adapt_whoop,
     "oura": adapt_oura,
+    "fitbit": adapt_fitbit,
+    "garmin": adapt_garmin,
+    "health-auto-export": adapt_health_auto_export,
 }

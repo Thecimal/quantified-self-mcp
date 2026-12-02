@@ -4,7 +4,7 @@
 
 **Local SQLite health storage, Python analytics, and an MCP server — with source provenance and data-quality caveats.**
 
-A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
+A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
 
 <!-- mcp-name: io.github.Thecimal/quantified-self-mcp -->
 
@@ -112,6 +112,9 @@ quantified-self-init-db --demo
 
 # Or import your own wearable exports:
 quantified-self-init-db export.zip                 # Apple Health (.zip or export.xml)
+quantified-self-init-db hae.json --source health-auto-export # Health Auto Export JSON (iOS)
+quantified-self-init-db garmin_export.zip --source garmin    # Garmin Connect GDPR JSON / CSV
+quantified-self-init-db takeout-fitbit.zip --source fitbit   # Fitbit Google Takeout JSON / CSV
 quantified-self-init-db oura.json --source oura    # Oura Ring API (v2)
 quantified-self-init-db health_connect_export.json --source health-connect # Android Health Connect
 quantified-self-init-db takeout-fit.zip --source google-fit # Google Fit (Google Takeout)
@@ -277,7 +280,7 @@ quantified-self-doctor
 Deep-dive documentation and technical specs:
 
 * **[Complete Tool Catalog (20 Tools)](docs/tools.md)**
-* **[Data Import Guide (Apple Health, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)**
+* **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)**
 * **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](docs/apple-health-auto-sync.md)**
 * **[Client Setup Guides](docs/clients/)**
 * **[Security & Threat Model](SECURITY.md)**
@@ -289,10 +292,10 @@ Deep-dive documentation and technical specs:
 ## 🤝 Contributing
 
 Contributions are warmly welcomed! We are actively looking for contributions in:
-- New wearable & app adapters (Garmin, Fitbit)
-- Real-account validation & fixtures for the WHOOP v2 adapter
+- New wearable & CGM adapters (Dexcom Clarity CSV, binary Garmin `.fit`)
+- Real-account validation & fixtures for the WHOOP v2, Fitbit, and Garmin adapters
 - Practical effect-size / minimum-detectable-change evaluators
-- Automated local sync recipes (iOS Shortcuts, background collectors)
+- Shareable automated local sync recipes (iOS `.shortcut` templates, companion collectors)
 
 Please review [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a pull request.
 

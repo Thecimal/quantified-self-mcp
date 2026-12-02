@@ -63,12 +63,22 @@ Whenever iCloud syncs an updated `daily_health.csv`, macOS triggers `quantified-
 
 ---
 
-## Option 2: Health Auto Export (iOS App) + `--map`
+## Option 2: Health Auto Export (iOS App) — JSON or CSV
 
 If you prefer a turnkey iOS app instead of building a Shortcut:
 
-1. Configure **Health Auto Export** on iOS to export daily **CSV** metrics automatically to iCloud Drive, Dropbox, or Syncthing.
-2. Point `quantified-self-init-db` at the synced CSV using `--map` if the column headers differ from the default schema (see [Importing Health Data](importing.md#column-mapping---map)):
+### Direct JSON (`--source health-auto-export`, Recommended)
+
+1. Configure **Health Auto Export** on iOS to export daily **JSON** files automatically to iCloud Drive, Dropbox, or Syncthing.
+2. Ingest the synced JSON directly with `--source health-auto-export` (supports `step_count`, `sleep_analysis`, `resting_heart_rate`, `heart_rate`, `heart_rate_variability`, `weight_body_mass`, `apple_exercise_time`, `dietary_water`, and `workouts` with device provenance and UTC offsets):
+
+```bash
+quantified-self-init-db ~/Sync/HealthAutoExport.json --source health-auto-export
+```
+
+### CSV with `--map`
+
+Alternatively, export **CSV** and map custom headers without modifying the file (see [Importing Health Data](importing.md#column-mapping---map)):
 
 ```bash
 quantified-self-init-db ~/Sync/HealthAutoExport.csv \
@@ -79,10 +89,10 @@ quantified-self-init-db ~/Sync/HealthAutoExport.csv \
   --map hrv_ms="Heart Rate Variability (ms)"
 ```
 
-Run that via `launchd` (macOS) or `cron` (Linux) once a day:
+Run either command via `launchd` (macOS) or `cron` (Linux) once a day:
 
 ```cron
-15 7 * * * /path/to/.venv/bin/quantified-self-init-db /path/to/HealthAutoExport.csv --map date="Date" --map steps="Step Count (count)"
+15 7 * * * /path/to/.venv/bin/quantified-self-init-db /path/to/HealthAutoExport.json --source health-auto-export
 ```
 
 ---

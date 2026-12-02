@@ -1,0 +1,38 @@
+[
+  {
+    "logId": 1001,
+    "dateOfSleep": "2026-03-01",
+    "startTime": "2026-02-28T23:10:00.000",
+    "endTime": "2026-03-01T07:04:00.000",
+    "minutesAsleep": 438
+  },
+  {
+    "dateTime": "03/01/26 08:15:00",
+    "value": "4200"
+  },
+  {
+    "dateTime": "03/01/26 17:45:00",
+    "value": "5150"
+  },
+  {
+    "dateTime": "03/01/26 00:00:00",
+    "value": {
+      "date": "03/01/26",
+      "value": 55.4,
+      "error": 0.4
+    }
+  },
+  {
+    "logId": 2001,
+    "activityName": "Run",
+    "startTime": "03/01/26 18:00:00",
+    "activeDuration": 2400000
+  },
+  {
+    "logId": 3001,
+    "date": "2026-03-01",
+    "time": "07:20:00",
+    "weight": 72.4,
+    "unit": "kg"
+  }
+]

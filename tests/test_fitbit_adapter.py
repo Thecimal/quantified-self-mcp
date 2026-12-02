@@ -1,0 +1,113 @@
+"""Tests for Fitbit Takeout / export adapter (import_adapters.py::adapt_fitbit)."""
+
+import json
+import sqlite3
+import sys
+import zipfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from import_adapters import ADAPTERS, adapt_fitbit, detect_adapter
+from init_db import init_health_db
+from source_coverage import KNOWN_STATISTICS
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def test_fitbit_is_registered_and_hrv_statistic_is_rmssd(tmp_path):
+    assert ADAPTERS["fitbit"] is adapt_fitbit
+    assert KNOWN_STATISTICS[("fitbit", "hrv_ms")] == "rmssd"
+    sample = tmp_path / "fitbit.json"
+    sample.write_text("[]", encoding="utf-8")
+    assert detect_adapter(sample) == "csv"
+
+
+def test_fitbit_sample_fixture_parses_cleanly():
+    res = adapt_fitbit(REPO / "sample_data" / "fitbit_sample.json")
+    assert res.skipped == 0
+    assert set(res.present_columns) == {"steps", "sleep_hours", "resting_heart_rate", "weight_kg", "workout_minutes"}
+    assert res.rows == [
+        {
+            "date": "2026-03-01",
+            "steps": 9350,
+            "sleep_hours": 7.3,
+            "resting_heart_rate": 55,
+            "weight_kg": 72.4,
+            "workout_minutes": 40,
+        }
+    ]
+    assert all(r.source == "Fitbit" for r in res.canonical_records)
+    ids = {r.source_record_id for r in res.canonical_records if r.source_record_id}
+    assert ids == {"Fitbit/sleep:1001", "Fitbit/exercise:2001", "Fitbit/weight:3001"}
+
+
+def test_fitbit_takeout_zip_with_json_and_csv_and_sentinel_rhr(tmp_path):
+    zip_path = tmp_path / "takeout-fitbit.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr(
+            "Takeout/Fitbit/Global Export Data/steps-2026-03-01.json",
+            json.dumps([{"dateTime": "03/01/26 09:00:00", "value": "3500"}]),
+        )
+        zf.writestr(
+            "Takeout/Fitbit/Global Export Data/resting_heart_rate-2026-03-01.json",
+            json.dumps(
+                [
+                    {"dateTime": "03/01/26 00:00:00", "value": {"date": None, "value": 0.0, "error": 0.0}},
+                    {"dateTime": "03/02/26 00:00:00", "value": {"date": "03/02/26", "value": 54.6, "error": 0.5}},
+                ]
+            ),
+        )
+        zf.writestr(
+            "Takeout/Fitbit/Global Export Data/heart_rate-2026-03-01.json",
+            json.dumps([{"dateTime": "03/01/26 10:00:00", "value": {"bpm": 78, "confidence": 2}}]),
+        )
+        zf.writestr(
+            "Takeout/Fitbit/Global Export Data/weight-2026-03-01.json",
+            json.dumps([{"logId": 77, "date": "03/01/26", "time": "07:00:00", "weight": 154.32, "unit": "lb"}]),
+        )
+        zf.writestr(
+            "Takeout/Fitbit/Heart Rate Variability/Daily Heart Rate Variability Summary - 2026-03-01.csv",
+            "timestamp,rmssd,coverage\n2026-03-01T00:00:00,48.6,0.92\n",
+        )
+
+    res = adapt_fitbit(zip_path)
+    assert res.skipped == 0
+    by_day = {r["date"]: r for r in res.rows}
+    assert by_day["2026-03-01"]["steps"] == 3500
+    assert by_day["2026-03-01"]["heart_rate"] == 78
+    assert by_day["2026-03-01"]["hrv_ms"] == 48.6
+    assert abs(by_day["2026-03-01"]["weight_kg"] - 70.0) < 0.05
+    assert "resting_heart_rate" not in by_day["2026-03-01"]  # sentinel zero ignored cleanly
+    assert by_day["2026-03-02"]["resting_heart_rate"] == 55
+
+
+def test_fitbit_rejects_out_of_bounds_via_canonical_contract(tmp_path):
+    p = tmp_path / "steps-bad.json"
+    p.write_text(
+        json.dumps(
+            [
+                {"dateTime": "03/01/26 08:00:00", "value": "999999"},
+                {"dateTime": "03/01/26 09:00:00", "value": "1200"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    res = adapt_fitbit(p)
+    assert res.skipped == 1
+    assert res.rows == [{"date": "2026-03-01", "steps": 1200}]
+
+
+def test_fitbit_end_to_end_init_db(tmp_path):
+    db_path = tmp_path / "health.db"
+    init_health_db(REPO / "sample_data" / "fitbit_sample.json", db_path, replace=False, source="fitbit")
+    conn = sqlite3.connect(db_path)
+    try:
+        rows = dict(conn.execute("SELECT metric, value FROM daily_metrics WHERE date = '2026-03-01'").fetchall())
+        assert rows["steps"] == 9350
+        assert rows["sleep_hours"] == 7.3
+        assert rows["resting_heart_rate"] == 55
+        sources = [r[0] for r in conn.execute("SELECT DISTINCT source FROM measurements").fetchall()]
+        assert sources == ["Fitbit"]
+    finally:
+        conn.close()

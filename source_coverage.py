@@ -56,9 +56,12 @@ UNATTRIBUTED = "(unattributed)"
 # name, which analytics cannot see.
 KNOWN_STATISTICS: dict[tuple[str, str], str] = {
     ("apple-health", "hrv_ms"): "sdnn",
+    ("health-auto-export", "hrv_ms"): "sdnn",
     ("health-connect", "hrv_ms"): "rmssd",
     ("whoop", "hrv_ms"): "rmssd",
     ("oura", "hrv_ms"): "rmssd",
+    ("fitbit", "hrv_ms"): "rmssd",
+    ("garmin", "hrv_ms"): "rmssd",
 }
 
 # domain -> metrics read from daily_metrics. A domain is as strong as its weakest metric.
