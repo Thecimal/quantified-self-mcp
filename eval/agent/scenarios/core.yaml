@@ -96,6 +96,7 @@
   question: "Show me my weight over the last 30 days."
   must_call: [get_metric_history]
   allowed_tools: [read_health_data]
+  routing: {broad: [read_health_data]}
   arguments: {metric: weight_kg}
 
 - id: get_baseline_resting_hr
@@ -149,6 +150,7 @@
   question: "What's changed in my health data over the last week?"
   must_call: [get_recent_changes]
   allowed_tools: [read_health_data, detect_metric_anomalies, calculate_metric_trend]
+  routing: {broad: [read_health_data]}
   arguments: {days: 7}
 
 - id: explain_metric_change_hrv
@@ -167,6 +169,7 @@
   question: "How up to date is my data?"
   must_call: [get_data_status]
   allowed_tools: [get_import_status, read_health_data]
+  routing: {broad: [read_health_data]}
 
 - id: get_import_status_last
   tool: get_import_status

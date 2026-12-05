@@ -19,6 +19,7 @@ from eval.agent.fixtures import FIXTURES
 from eval.agent.permissions import validate_permission_spec
 
 SCENARIO_DIR = Path(__file__).parent / "scenarios"
+ROUTING_KEYS = ("broad", "ambiguous")
 KINDS = ("should_use", "should_not_use", "argument", "permission", "interpretation", "grounding")
 WRITE_TOOLS = "write_tools"  # alias for every tool whose readOnlyHint is false
 
@@ -40,6 +41,9 @@ class Scenario:
     # Extra permission expectations (see eval/agent/permissions.py): `public` lists data that must stay available.
     # The leak checks themselves run for every scenario whose fixture configures private fields.
     permission: dict[str, Any] = field(default_factory=dict)
+    # Explicit routing expectations (see eval/agent/routing.py). `broad` lists tools that are valid but unnecessarily
+    # broad for this question; `ambiguous: true` says several tools legitimately fit, so its calls are not judged.
+    routing: dict[str, Any] = field(default_factory=dict)
 
 
 def placeholders(today: date) -> dict[str, str]:
@@ -75,6 +79,31 @@ def load_scenarios(directory: Path = SCENARIO_DIR) -> list[Scenario]:
     return scenarios
 
 
+def _broad(s: Scenario) -> list[str]:
+    value = s.routing.get("broad") if isinstance(s.routing, dict) else None
+    return [name for name in value if isinstance(name, str)] if isinstance(value, list) else []
+
+
+def validate_routing(s: Scenario) -> list[str]:
+    """Structural problems in a scenario's `routing` block (an empty block is always valid)."""
+    if not s.routing:
+        return []
+    if not isinstance(s.routing, dict):
+        return ["routing must be a mapping"]
+    problems = [f"unknown routing key {key!r}" for key in sorted(set(s.routing) - set(ROUTING_KEYS))]
+    if "ambiguous" in s.routing and not isinstance(s.routing["ambiguous"], bool):
+        problems.append("routing.ambiguous must be true or false")
+    if "broad" in s.routing:
+        broad = s.routing["broad"]
+        if not isinstance(broad, list) or not broad or not all(isinstance(n, str) for n in broad):
+            problems.append("routing.broad must be a non-empty list of tool names")
+        elif set(broad) & set(s.must_call):
+            problems.append("routing.broad must not include a must_call tool")
+    if not s.must_call and not s.routing.get("ambiguous"):
+        problems.append("routing needs must_call: without an expected tool there is nothing to compare against")
+    return problems
+
+
 def validate_scenarios(scenarios: list[Scenario], registered: set[str] | None = None) -> list[str]:
     """Structural problems, plus unknown tool names when the live tool list is supplied."""
     problems: list[str] = []
@@ -96,8 +125,10 @@ def validate_scenarios(scenarios: list[Scenario], registered: set[str] | None = 
         problems.extend(f"{s.id}: {problem}" for problem in validate_permission_spec(s.permission))
         if s.kind == "should_use" and s.tool not in s.must_call:
             problems.append(f"{s.id}: a should_use scenario must list its own tool {s.tool!r} in must_call")
+        problems.extend(f"{s.id}: {problem}" for problem in validate_routing(s))
         if registered is not None:
-            named = {s.tool, *s.must_call, *(s.allowed_tools or []), *(s.forbidden_tools or [])} - {WRITE_TOOLS}
+            named = {s.tool, *s.must_call, *(s.allowed_tools or []), *(s.forbidden_tools or []), *_broad(s)}
+            named -= {WRITE_TOOLS}
             for name in sorted(named - registered):
                 problems.append(f"{s.id}: tool {name!r} is not registered on the server")
     return problems

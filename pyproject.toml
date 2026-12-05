@@ -71,6 +71,7 @@ include = [
     "privacy.py",
     "schemas.py",
     "source_coverage.py",
+    "telemetry.py",
     "tools/*.py",
     "db/*.py",
     "db/schema.sql",

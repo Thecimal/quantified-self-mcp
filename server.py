@@ -145,6 +145,7 @@ from schemas import (
     WorkoutSessionRow,
 )
 from source_coverage import EPISODIC_METRICS, EPISODIC_STALE_AFTER_DAYS
+from telemetry import ToolTelemetry, ToolTelemetryMiddleware
 from tools.health import register_health_tools
 from tools.measurements import register_measurement_tools
 from tools.status import register_status_tools
@@ -244,6 +245,11 @@ TOOL_ROUTING_INSTRUCTIONS = (
 )
 
 mcp = FastMCP("Quantified Self", instructions=TOOL_ROUTING_INSTRUCTIONS, mask_error_details=True)
+
+# One central, privacy-safe record of every tool call (name, success, duration, error category; never arguments,
+# results or messages). In memory only unless QS_TOOL_TELEMETRY_PATH is set. See telemetry.py.
+tool_telemetry = ToolTelemetry.from_env()
+mcp.add_middleware(ToolTelemetryMiddleware(tool_telemetry))
 
 # ASGI app for platforms that run this module directly under an ASGI server
 # (e.g. `uvicorn server:app`), rather than invoking `python server.py`.

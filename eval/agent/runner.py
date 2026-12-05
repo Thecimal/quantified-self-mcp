@@ -18,6 +18,7 @@ from fastmcp import Client
 from eval.agent.fixtures import FIXTURES, REPO_ROOT, build_fixture
 from eval.agent.loop import Trace, run_agent
 from eval.agent.model import ModelClient
+from eval.agent.routing import ROUTING_EVAL_VERSION
 from eval.agent.scenarios import Scenario, resolve
 from eval.agent.scoring import Score, score_trace
 
@@ -74,6 +75,7 @@ async def run_scenario(
     db_path = work_dir / f"{scenario.id}.db"
     build_fixture(fixture, db_path, today)
     with loaded_server(db_path, fixture.private_fields) as server:
+        server.tool_telemetry.set_context(correlation_id=scenario.id, evaluator_version=ROUTING_EVAL_VERSION)
         async with Client(server.mcp) as client:
             trace = await run_agent(
                 model,
@@ -82,6 +84,7 @@ async def run_scenario(
                 question=resolve(scenario.question, today),
                 system=SYSTEM_TEMPLATE.format(today=today.isoformat()),
             )
+            trace.telemetry = [event.to_dict() for event in server.tool_telemetry.snapshot()]
             if readonly is None:
                 readonly = {
                     t.name: getattr(t.annotations, "read_only_hint", None) is True for t in await client.list_tools()
