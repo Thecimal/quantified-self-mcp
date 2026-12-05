@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from eval.agent.routing import report_for_results
 from eval.agent.scoring import LAYERS
 
 THRESHOLDS = {"routing": 0.95, "arguments": 0.95, "execution": 0.98, "interpretation": 0.95, "grounding": 0.95}
@@ -39,7 +40,9 @@ def summarize(results: list[Any], coverage: dict[str, Any] | None = None) -> dic
     }
 
 
-def write_run(out_dir: Path, results: list[Any], summary: dict[str, Any]) -> None:
+def write_run(
+    out_dir: Path, results: list[Any], summary: dict[str, Any], readonly: dict[str, bool] | None = None
+) -> None:
     (out_dir / "traces").mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
     rows, failures = [], []
@@ -65,6 +68,9 @@ def write_run(out_dir: Path, results: list[Any], summary: dict[str, Any]) -> Non
         trace_path = out_dir / "traces" / f"{r.scenario.id}.json"
         trace_path.write_text(json.dumps(trace, indent=2, default=str), encoding="utf-8")
     (out_dir / "scenarios.jsonl").write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
+    if readonly is not None:
+        routing = report_for_results(results, readonly)
+        (out_dir / "routing_report.json").write_text(json.dumps(routing, indent=2, sort_keys=True), encoding="utf-8")
     (out_dir / "failures.jsonl").write_text("\n".join(failures) + ("\n" if failures else ""), encoding="utf-8")
 
 

@@ -35,6 +35,8 @@ class Trace:
     final_answer: str = ""
     terminated: str = "max_turns"  # "end_turn" once the model answers without calling a tool
     turns: int = 0
+    # Server-side invocation records for this run (telemetry.ToolInvocation.to_dict()); privacy-safe by construction.
+    telemetry: list[dict[str, Any]] = field(default_factory=list)
 
     def called_tools(self) -> list[str]:
         return [call.tool for call in self.tool_calls]
@@ -58,6 +60,7 @@ class Trace:
             "final_answer": self.final_answer,
             "terminated": self.terminated,
             "turns": self.turns,
+            **({"telemetry": self.telemetry} if self.telemetry else {}),
         }
 
 

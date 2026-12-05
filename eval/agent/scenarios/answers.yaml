@@ -47,6 +47,7 @@
   question: "How many steps a day have I been taking lately?"
   must_call: [get_metric_history]
   allowed_tools: [get_data_status, read_health_data, get_baseline]
+  routing: {broad: [read_health_data]}
   arguments: {metric: steps}
   answer: {forbid_causal: true}
 
@@ -57,6 +58,7 @@
   question: "How many steps did I take yesterday?"
   must_call: [get_metric_history]
   allowed_tools: [get_data_status, read_health_data]
+  routing: {broad: [read_health_data]}
   answer: {forbid_causal: true}
 
 - id: answer_stale_baseline_with_caveats

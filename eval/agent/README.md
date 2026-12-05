@@ -136,6 +136,53 @@ The coverage matrix is built from the live tool list. A tool counts only for
 scenarios that declare it as their own `tool`; being called inside another
 scenario earns no coverage, and a newly registered tool appears as a gap.
 
+## Tool-routing observability
+
+A tool call that succeeds does not show the model chose the right tool: `read_health_data` answers a weight
+question with valid data and passes every execution check. Two pieces make that visible.
+
+**Telemetry (`telemetry.py`)** is a FastMCP middleware registered in `server.py`, so every MCP `tools/call` is
+recorded in one place and no tool changed. Each record is an allowlist of nine fields: `seq`, `timestamp`, `tool`,
+`success`, `duration_ms`, `error_category`, `request_id`, `correlation_id`, `evaluator_version`. Arguments,
+results, prompts and error messages are never read; `error_category` comes from a closed set (the `[code]` prefix
+of a known `ERR_*` code, or `tool_error`, `invalid_arguments`, `unknown_tool`, `cancelled`, `internal_error`); an
+unknown tool name is recorded as `(unregistered)`. Records stay in a bounded in-memory buffer. Set
+`QS_TOOL_TELEMETRY_PATH` to also append them to a JSON-lines file (owner-only permissions; off by default). A
+telemetry failure is swallowed and never changes what a tool returns or raises. The runner labels each scenario's
+calls with the scenario id and `ROUTING_EVAL_VERSION`, and stores them in the trace as `telemetry`.
+
+**Routing classification (`eval/agent/routing.py`)** compares each call with the scenario's own explicit
+expectations; nothing is inferred from a call on its own, and there is no model judge.
+
+| class | when |
+|---|---|
+| `correct` | the call is in `must_call`, or in `allowed_tools` |
+| `broad_tool` | the call is in the scenario's `routing.broad` (valid, but too broad for this question) |
+| `incorrect_tool` | a forbidden tool (write tools by default), a tool outside a closed `allowed_tools`, or an unregistered name |
+| `missing_required` | a `must_call` tool was never called and no broad/incorrect call stands in for it |
+| `unclassified` | the scenario gives no evidence: no `must_call`, `routing: {ambiguous: true}`, or no `allowed_tools` to judge by |
+
+Annotate a scenario with `routing: {broad: [read_health_data]}` to say that tool is too broad *for that question*.
+An isolated `read_health_data` call is never labelled a mismatch on its own: only a scenario that names it as
+broad does, and a scenario can set `routing: {ambiguous: true}` when several tools fit. The existing routing
+score and its gate are unchanged.
+
+`routing_report.json` is written with every run, and printed after a live run. `python -m eval.agent
+--routing-report RUN_DIR` rebuilds it offline from a saved run (it reads only each trace's tool names). It holds
+invocations per tool, the correct-routing and mismatch rates, broad-read overuse, the most frequent
+expected -> actual pairs and the unclassified calls by reason. It contains no timings, arguments or results, so
+the same traces always give the same report. It does not rewrite tool descriptions or routing rules.
+
+### Routing observability limits
+
+- Only calls through the MCP request path are observed; a tool function called directly from Python is not.
+- Duration is the whole call; nothing inside a tool is timed.
+- The evidence is the scenario's expectations, so a mistake in a question no scenario covers is invisible, and a
+  call is judged by tool name only: a right tool with wrong arguments is the `arguments` layer's job.
+- Rates are over classified events only; unclassified calls are counted but excluded.
+- The in-memory buffer keeps the last 1000 calls; the file sink has no rotation.
+- Not run against a live model here: classification is proven with a scripted model.
+
 ## Not built yet
 
 `argument` scenarios, interpretation and grounding scenarios beyond
