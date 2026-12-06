@@ -1,0 +1,93 @@
+name: Adapter / import report
+description: An import doesn't match what your source app shows.
+title: "[adapter] Provider: short summary"
+labels: ["adapter-validation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping validate the importers. We only fix problems that
+        can be reproduced with a sample.
+
+        **Do not attach a full export.** It contains sensitive health data.
+        Trim it to a few days of the affected metric and run it through
+        `scripts/sanitize_export.py` first (see `docs/adapter-validation.md`).
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options:
+        - Apple Health
+        - WHOOP (API v2)
+        - Oura (API v2)
+        - Health Connect
+        - CSV
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: export_version
+    attributes:
+      label: App / export version
+      description: e.g. iOS and Health version, WHOOP API v2, Oura app version
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: quantified-self-mcp version and doctor output
+      description: Paste the output of `quantified-self-doctor`.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Import command you ran
+      placeholder: quantified-self-init-db sample.json --source oura
+    validations:
+      required: true
+  - type: dropdown
+    id: metric
+    attributes:
+      label: Affected metric
+      options:
+        - Steps
+        - Sleep
+        - Resting heart rate
+        - HRV
+        - Weight
+        - Body fat
+        - Workouts
+        - Water
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What the source app shows
+      description: Dates and values as shown in the provider's own app.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What quantified-self-mcp returns
+      description: Dates and values from the tools or the database.
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Sanitized sample (optional)
+      description: Output of the sanitizer, trimmed to a few days.
+      render: text
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirmations
+      options:
+        - label: I did not attach a raw or full export, and I removed identifiers.
+          required: true
+        - label: I re-imported the sanitized sample and the problem still reproduces.
