@@ -2,9 +2,9 @@
 
 # Quantified Self MCP
 
-**Local SQLite health storage, Python analytics, and an MCP server — with source provenance and data-quality caveats.**
+**Evidence-aware AI access to your personal health data — local storage, deterministic analytics, and claim-tier caveats so an AI agent can't present weak or incomplete data as a strong conclusion.**
 
-A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
+A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Every analytical result carries source provenance, coverage/gap checks, and a `ClaimEvidence` tier — not just a number. Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
 
 <!-- mcp-name: io.github.Thecimal/quantified-self-mcp -->
 
@@ -220,6 +220,22 @@ Quantified Self MCP ships with 20 specialized tools spanning raw measurements, l
                                    ▼
                          Local SQLite (health.db)
 ```
+
+### Integration Validation Maturity
+
+Every adapter below is exercised by the test suite, but **only against synthetic or vendor-documentation fixtures in `sample_data/`** — none has yet been validated against a real exported file or a live account. Treat "works in tests" and "works on your real export" as separate claims until noted otherwise:
+
+| Integration | Import format | Validation status | Notes |
+| :--- | :--- | :--- | :--- |
+| **Apple Health** | `.zip` / `export.xml` | 🧪 Synthetic/fixture-tested | Stream-parsed via `iterparse`; tests use a generated `export.xml`, not a real device export |
+| **Health Auto Export** | JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/health_auto_export_sample.json` |
+| **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; real-account validation wanted (see Contributing) |
+| **Fitbit** | Google Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/fitbit_sample.json`; real-account validation wanted (see Contributing) |
+| **Oura** | API v2 JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures, not the live Oura API |
+| **Health Connect** | JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
+| **Google Fit** | Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
+| **WHOOP** | Developer API v2 JSON | 🧪 Synthetic/fixture-tested, explicitly unverified | Written from WHOOP's published API docs; **not tried against a real account** ([docs/importing.md](docs/importing.md)) |
+| **CSV** | Generic tabular | ➖ N/A (no vendor format to validate) | Correctness depends on your own column mapping, not adapter parsing |
 
 ### Metrics Supported Out of the Box
 
