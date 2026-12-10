@@ -299,6 +299,10 @@ def register_measurement_tools(
         model runs in the cloud rather than on your machine, treat this the
         same as pasting the data into a chat with that provider.
 
+        Privacy note: a metric listed in HEALTH_PRIVATE_FIELDS is refused
+        outright if named explicitly, and silently excluded -- row, value,
+        timestamp and source all omitted -- when metric is left unset.
+
         Args:
             metric: Only return this metric. Omit for all metrics.
             start_date: Only return rows on/after this date (YYYY-MM-DD). Omit for no lower bound.
@@ -328,8 +332,18 @@ def register_measurement_tools(
             logger.error("Database error reading from %s: %s", db_path, exc)
             raise _tool_error(ERR_DATABASE_ERROR, "Could not read the health database. Try again in a moment.") from exc
 
+        # metric=None spans every metric, including any configured private via
+        # HEALTH_PRIVATE_FIELDS. _redact_measurement alone only nulls the
+        # value -- but the timestamp/source/unit of a private measurement is
+        # itself information the model was never supposed to see (the same
+        # shape-leak _refuse_private_metric's docstring warns about for the
+        # single-metric path). So with no explicit metric filter, private
+        # rows are dropped from the result entirely rather than redacted in
+        # place; with an explicit metric filter, _refuse_private_metric above
+        # already guarantees no private row can reach this point.
+        visible_rows = [dict(row) for row in rows if row["metric"] not in PRIVATE_FIELDS]
         return ReadMeasurementsResult(
-            measurements=[MeasurementRow(**_redact_measurement(dict(row))) for row in rows], count=len(rows)
+            measurements=[MeasurementRow(**row) for row in visible_rows], count=len(visible_rows)
         )
 
     @mcp.tool(

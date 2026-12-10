@@ -328,7 +328,10 @@ def test_private_metric_values_never_leave_the_measurement_tools(private_srv):
     agg = private_srv.aggregate_measurements(date="2026-01-10")
 
     assert echoed.value is None
-    assert [m.value for m in read if m.metric == "weight_kg"] == [None, None]
+    # With no metric filter, a private metric's rows are excluded outright (not just
+    # value-nulled) -- their timestamp and source are themselves information the private
+    # setting is meant to withhold. See test_privacy_boundary.py for the dedicated test.
+    assert [m.value for m in read if m.metric == "weight_kg"] == []
     assert "weight_kg" not in agg.aggregated
     assert agg.row.weight_kg is None
     # Only private metrics are redacted.
