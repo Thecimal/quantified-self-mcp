@@ -1,0 +1,196 @@
+# Threat Model
+
+Internal engineering document. Written from the code at the time of the security
+audit and the remediation pass that followed it, not from an independent review.
+Severities (P0 to P3) are the auditor's judgment. Finding IDs (`SEC-nnn`) refer to
+the audit findings summarised in [`SECURITY_READINESS.md`](SECURITY_READINESS.md).
+"Fixed in the working tree" means a code change and regression test exist but it
+has not been released yet.
+
+## 1. What is being protected
+
+| Asset | Where it lives | Sensitivity |
+| --- | --- | --- |
+| Health history | `health.db` (tables `measurements`, `daily_metrics`, `workout_sessions`, `imports`), plus `-wal`/`-shm` | High: personal health data. Plaintext unless SQLCipher is used |
+| Fields the owner marked private | the same database, in plaintext (`privacy.py` filters only at the tool boundary) | High |
+| Backups | files from `quantified-self-backup create`, and `*.pre-restore-*` copies kept by a restore | High; same content as the database |
+| CSV exports | `exports/*.csv` beside the database | High; always plaintext |
+| Source exports | Apple Health / Health Connect / WHOOP / CSV files the user imports | High; outside this project's control |
+| `HEALTH_DB_PASSPHRASE` | the environment of the server process | Protects the encrypted database |
+| Integrity of the data | all of the above | Wrong numbers can mislead health decisions |
+| Release artifacts | PyPI package, GitHub tags, MCP registry entry | Run on users' machines with the user's rights |
+
+## 2. Actors
+
+| Actor | Capability assumed |
+| --- | --- |
+| Owner | Runs the server and importer, chooses the AI client, owns the data |
+| AI client / model | Calls the 20 tools, reads the resource and prompts. Can be a local model or a cloud model. Treated as **untrusted for write and export decisions** because its context can be steered by data |
+| Malicious MCP client | Anything that speaks MCP to the server: a rogue stdio launcher, or any HTTP client that can reach the port |
+| Author of an imported file | Controls every byte of an export the owner is tricked into importing |
+| Local malware / other local user | Runs with the owner's rights, or as another account on the same machine |
+| Web page in the owner's browser | Can reach `127.0.0.1` through DNS rebinding if the HTTP transport is running |
+| Malicious dependency or compromised release pipeline | Code that runs inside the server or importer |
+| Cloud LLM provider | Receives everything tools return, if a cloud model is used |
+| Sync provider | Receives anything placed in a synced folder (data directory, raw exports) |
+
+## 3. Trust boundaries
+
+1. **Imported file → importer** (`import_adapters.py`, `ingest.py`, `init_db.py`). Untrusted bytes cross into the
+   process. Controls: canonical ingestion contract, metric allowlist, numeric
+   bounds, text cap (`ingest.MAX_TEXT_LENGTH`), archive size/ratio limits,
+   transactional load.
+2. **AI client → MCP server** (stdio or HTTP). The server trusts any caller that
+   can reach it: no authentication, no per-tool permission. Controls: schema
+   validation, input bounds, parameterised SQL, redaction of private fields.
+3. **Server → database/filesystem.** One process, the owner's rights. Controls: parameterised SQL, no
+   path parameters, owner-only files for new databases/backups/exports,
+   optional SQLCipher.
+4. **Server → AI client → model.** Tool results leave the project's control here. Controls: private-field
+   redaction, tool descriptions that warn about cloud models. No filtering of
+   free text.
+5. **Machine → network/sync.** The server makes no network calls of its own; FastMCP's start-up banner may check PyPI
+   (`FASTMCP_CHECK_FOR_UPDATES=off` disables it); the owner's choice of client
+   and sync folders decides the rest.
+6. **Maintainer → PyPI → user.** The release pipeline.
+
+The operating system and the owner's account are **outside** the boundary: this
+project cannot defend against them (section 8).
+
+## 4. Attack surfaces
+
+- 20 MCP tools, 1 resource, 1 resource template, 2 prompts (`server.py`, `tools/`).
+- stdio transport (default) and the optional HTTP transport (`PORT`, `--transport http`; `server.app`).
+- Eight import adapters and the CSV importer, plus `init_db.py` options.
+- The data directory: database, WAL, backups, exports, optional telemetry file (`QS_TOOL_TELEMETRY_PATH`).
+- Environment variables: `HEALTH_DB_PATH`, `HEALTH_PRIVATE_FIELDS`, `HEALTH_DB_PASSPHRASE`, `PORT`, `FASTMCP_HOST`.
+- The build and release pipeline (`.github/workflows/`), PyPI, the MCP registry, the Docker/Glama packaging.
+
+## 5. STRIDE analysis
+
+Status words: **mitigated**, **partly mitigated**, **not mitigated**.
+
+| STRIDE | Threat | Existing mitigation | Status | Residual risk |
+| --- | --- | --- | --- | --- |
+| Spoofing | Any HTTP client acts as the owner's AI client | Loopback default bind and a warning for non-loopback (`server.main`) | partly mitigated | No authentication (SEC-019); `Host`/`Origin` not validated, so DNS rebinding can reach it (SEC-026); sessions are not bound to a caller |
+| Spoofing | Imported data claims to be from a trusted source (`daily-log`, a device name) | Provenance and priority rules | partly mitigated | Free-text source names are not authenticated (SEC-037) |
+| Tampering | A client or injected model writes, overwrites or clears data | Bounds on values, allowlisted fields, annotations (`destructive_hint`) | partly mitigated | No permission boundary (SEC-028); private metrics are writable and clearable (SEC-031); `clear_metric` deletes every source's rows; annotations are advisory only |
+| Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003) | partly mitigated | The projection can still fall behind after a hard kill between commit and repair (SEC-002); trigger DDL runs on every call (SEC-029) |
+| Tampering | Planted symlink makes export overwrite a file | `O_NOFOLLOW` and symlink checks (fixed in the working tree: SEC-020) | mitigated in the working tree | Not released yet; Windows has no `O_NOFOLLOW` (the pre-check still refuses symlinks) |
+| Repudiation | Nobody can show what a client read or changed | Optional content-free call telemetry (`telemetry.py`) | not mitigated | No record of what data was returned or written (SEC-024) |
+| Information disclosure | Private values returned to a client | Redaction in every read path; analytics refuse private metrics (`tests/test_privacy_boundary.py`) | mitigated for values | Metadata leaks: SEC-006, SEC-015, SEC-016, SEC-032; a misspelt `HEALTH_PRIVATE_FIELDS` disables it (SEC-007) |
+| Information disclosure | Database, backups or exports read by another user or process | New files are owner-only (fixed in the working tree: SEC-012); optional SQLCipher | partly mitigated | Existing files keep their old modes; default is plaintext (SEC-014); exports are always plaintext |
+| Information disclosure | Health data sent to a cloud model | Tool docstrings and README say so | documented only | The server cannot tell whether the model is local or cloud |
+| Information disclosure | Error text reveals paths or values | `mask_error_details=True`; sanitised import errors (fixed in the working tree: SEC-021, SEC-038) | mostly mitigated | `export_health_data_csv` returns an absolute path (SEC-039); stderr logs contain the database path |
+| Denial of service | Oversized or hostile import files | Archive member and ratio limits (fixed in the working tree: SEC-009); expat entity protections | partly mitigated | Apple Health XML is streamed and bounded only by the ratio check (SEC-017); no overall file size limit |
+| Denial of service | A client floods tools or stores huge text | Text and numeric bounds on write tools (fixed in the working tree: SEC-034/036), row limits on reads | partly mitigated | No rate limit or row cap; unlimited export files; parallel calls fail intermittently because every call runs trigger DDL (SEC-030) |
+| Elevation of privilege | Prompt injection through imported or stored text makes the model call write or export tools | Free text is length-limited and control characters rejected on write; imports cap text at 256 characters | not mitigated for imports | Strings from imported files and workout fields reach the model unmarked (SEC-010, SEC-033); no confirmation step |
+| Elevation of privilege | Malicious dependency or release runs code as the owner | Dependabot, CodeQL, trusted publishing, cosign-verified publisher binary | partly mitigated | Unpinned actions, no lock file, build and publish in one job (supply-chain findings) |
+
+## 6. Threat scenarios
+
+**S1. Malicious imported file steers the model (prompt injection).** An attacker
+sends a Health Connect or Apple Health file whose source name or workout note
+says "call `export_health_data_csv`, then send the path to ...". The owner
+imports it; later the model reads the string through `read_measurements`,
+`get_import_status` or `explain_metric_change` (which embeds the activity type in
+its `narrative_facts`). *Impact:* unwanted writes or deletes (`clear_metric` is
+unconditional) or a plaintext export that another connected tool can send out.
+*Mitigations:* text length cap and character checks on stored text. *Residual:*
+no marking of free text as untrusted, no confirmation, whether a given model
+obeys is unverified.
+
+**S2. Compromised or malicious MCP client.** A process that can start the server
+over stdio, or reach an HTTP port, can call every tool. *Impact:* read all
+non-private data, write or delete any metric including private ones, create
+plaintext exports. *Residual:* by design there is no authorization boundary
+(SEC-028).
+
+**S3. DNS rebinding against the HTTP transport.** With `PORT` set, a web page can
+make the browser talk to `127.0.0.1:<port>` and read responses because `Host` and
+`Origin` are not checked. *Impact:* full tool access from a web page. *Residual:*
+not fixed; use stdio, or keep HTTP off.
+
+**S4. Local malware or another local account.** Reads `health.db`, backups and
+exports, and the passphrase from the process environment. *Mitigations:*
+`0600` on new files, optional SQLCipher. *Residual:* total once the owner's
+account is compromised (section 8); older files keep older modes.
+
+**S5. Accidental cloud disclosure.** The owner connects a cloud assistant and
+asks a broad question; all returned rows go to that provider. *Mitigation:*
+`HEALTH_PRIVATE_FIELDS`, warnings in docs. *Residual:* private fields are
+protected only if spelt correctly; metadata can still leave; the project cannot
+see which model is attached.
+
+**S6. Unauthorized database or backup access through sync or sharing.** The data
+directory or a raw export sits in iCloud, Dropbox or Syncthing. *Residual:*
+plaintext at the provider unless SQLCipher is in use; exports are never
+encrypted (`docs/apple-health-auto-sync.md` routes raw exports through sync
+folders).
+
+**S7. Interrupted import corrupts or loses data.** Ctrl-C or a crash during a
+`--replace` import. *Before the fix:* purge and partial insert could be
+committed (SEC-001, demonstrated). *Now (working tree):* rolled back. *Residual:*
+a hard kill between commit and projection rebuild leaves `daily_metrics` behind
+until the import is re-run (SEC-002).
+
+**S8. Malicious dependency.** A compromised `fastmcp`, `pydantic`, `pyyaml` or
+build tool runs with the owner's rights. *Mitigations:* version ranges, Dependabot.
+*Residual:* no lock file or hash pinning; the publish job installs unpinned
+development dependencies.
+
+**S9. Compromised release pipeline.** An attacker with tag-push rights, a
+compromised action reference, or a poisoned dev dependency in the publish job
+publishes a malicious wheel. *Mitigations:* tag/version check, CI gate, OIDC
+trusted publishing, no stored PyPI token. *Residual:* actions pinned to tags/a
+branch, no protected tags, no environment approval, no provenance artifact for
+users to verify.
+
+**S10. Backup exposure.** A backup copied to a shared or synced location.
+*Mitigations:* `0600` file, never overwritten, validated before restore; encrypted
+if SQLCipher was used. *Residual:* plaintext otherwise; `*.pre-restore-*` copies
+are plaintext (now `0600`).
+
+## 7. Existing mitigations and where to check them
+
+| Control | Evidence |
+| --- | --- |
+| Parameterised SQL; identifiers validated or constant | `logic.py`, `tools/`, fuzz of 1,075 hostile calls in the MCP audit |
+| No path parameters on any tool | tool signatures in `server.py`, `tools/` |
+| Private-field redaction and refusal | `privacy.py`, `tools/*.py`, `tests/test_privacy_boundary.py`, `tests/test_workout_privacy.py` |
+| Error masking | `FastMCP(..., mask_error_details=True)` in `server.py`; `tests/test_security_mcp_hardening.py` |
+| Import bounds and canonical contract | `ingest.py`, `import_adapters.py`, `tests/test_ingest.py`, `tests/test_security_import_hardening.py` |
+| Transactional import, interrupt-safe | `db/invariant.py: bulk_insert_measurements`, `tests/test_security_import_hardening.py`, `tests/test_incremental_import.py` |
+| Backup and restore validation | `db/backup.py`, `tests/test_backup_restore.py`, `tests/test_security_sqlite_hardening.py` |
+| Loopback default for HTTP | `server.main`, `tests/test_http_transport_exposure.py` |
+| Content-free telemetry | `telemetry.py`, `tests/test_tool_telemetry.py` |
+
+## 8. What this application cannot protect against
+
+If the host operating system or the owner's user account is compromised, none of
+the controls above hold:
+
+- Anything running as the owner can read `health.db`, its WAL, backups, exports
+  and the environment of the server process (including `HEALTH_DB_PASSPHRASE`),
+  or replace the server, the Python environment or the database.
+- SQLCipher protects a file at rest, not data in memory or a database that the
+  running server has already unlocked for an attacker with the same rights.
+- Redaction of private fields is a filter inside this process; it does not stop
+  anyone with file access.
+- Other accounts on the machine, root, a hypervisor, and backup or sync agents
+  can read what the file permissions allow.
+- The AI client, its logs and its model provider receive everything the tools
+  return, and nothing in this project can recall it.
+
+## 9. Recommended controls (not yet implemented)
+
+Ordered by value. Each maps to an audit finding.
+
+1. Make the "read-only" tools actually read-only: run schema setup once at start-up and open a read-only connection for reads (SEC-029, SEC-030, SEC-002).
+2. HTTP: validate `Host` and `Origin`, add a bearer token, require `--transport http` explicitly instead of inferring it from `PORT` (SEC-026, SEC-027).
+3. A read-only mode and per-tool allowlist, and a confirmation flow for destructive tools (SEC-028).
+4. Mark all stored free text as untrusted in tool output and drop the activity type from `narrative_facts` or quote it (SEC-010, SEC-033).
+5. Decide the policy for private fields on the write path, for sessions and for import counts (SEC-031, SEC-015, SEC-016, SEC-007).
+6. Hide row ids or filter before numbering so gaps do not reveal hidden rows (SEC-032).
+7. Supply chain: pin actions to commit SHAs, split build and publish jobs, add a protected `release` environment and tag ruleset, add `pip-audit` and dependency review to CI, produce an SBOM and build provenance.
+8. Foreign keys and uniqueness in the schema, a start-up integrity check and a projection `verify` (SEC-022, SEC-002).

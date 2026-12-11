@@ -29,6 +29,10 @@ REDACTS = "redacts the private metric's value (null) in its output"
 REFUSES = "refuses a private metric outright (error), never computes from it"
 EXCLUDES = "silently skips private metrics when it iterates over all metrics"
 NO_PRIVATE_DATA = "returns no metric values (writes only, or reads a non-metric table)"
+REFUSES_WHEN_NAMED_EXCLUDES_WHEN_NOT = (
+    "refuses outright if the metric is named explicitly; silently excludes the row "
+    "(value, timestamp and source) when no metric filter is given"
+)
 
 PRIVACY_BOUNDARY = {
     "read_health_data": REDACTS,
@@ -36,7 +40,7 @@ PRIVACY_BOUNDARY = {
     "log_daily_metric": REDACTS,
     "clear_metric": REDACTS,
     "log_measurement": REDACTS,
-    "read_measurements": REDACTS,
+    "read_measurements": REFUSES_WHEN_NAMED_EXCLUDES_WHEN_NOT,
     "aggregate_measurements": EXCLUDES,
     "get_metric_provenance": REFUSES,
     "get_metric_history": REFUSES,
@@ -226,3 +230,41 @@ async def test_composites_never_surface_a_private_metric_by_name(make_server, pr
         text = json.dumps(result.structured_content, default=str)
         assert "steps" in text, f"{name} returned nothing about steps; the test proved nothing"
         assert private not in text, f"{name} surfaced the private metric {private!r}"
+
+
+async def test_read_measurements_excludes_private_rows_entirely_when_metric_omitted(make_server):
+    """Nulling a private measurement's value is not enough: with no metric filter,
+    read_measurements must drop the row outright, or its timestamp and source alone
+    still tell the model the user tracks this metric, when, and from what device --
+    exactly the shape-leak _refuse_private_metric's docstring warns about."""
+    server = make_server("weight_kg")
+    async with Client(server.mcp) as client:
+        await client.call_tool(
+            "log_measurement",
+            {
+                "timestamp": "2026-01-05T08:00:00",
+                "metric": "weight_kg",
+                "value": 77.3173,
+                "source": "Withings Scale",
+            },
+        )
+        await client.call_tool(
+            "log_measurement", {"timestamp": "2026-01-05T09:00:00", "metric": "steps", "value": 1200}
+        )
+        result = await client.call_tool("read_measurements", {})
+
+    rows = result.structured_content["measurements"]
+    assert result.structured_content["count"] == 1, "count must match the rows actually returned, not the raw query"
+    assert [r["metric"] for r in rows] == ["steps"], "a private-metric row leaked into an all-metrics read"
+    text = json.dumps(result.structured_content, default=str)
+    for leak in ("weight_kg", "Withings Scale", "08:00:00"):
+        assert leak not in text, f"{leak!r} leaked through read_measurements with metric omitted"
+
+    import sqlite3
+
+    conn = sqlite3.connect(server.HEALTH_DB_PATH)
+    try:
+        stored = conn.execute("SELECT value, source FROM measurements WHERE metric = 'weight_kg'").fetchone()
+    finally:
+        conn.close()
+    assert stored == (77.3173, "Withings Scale"), "the sentinel must still be stored locally, just not returned"

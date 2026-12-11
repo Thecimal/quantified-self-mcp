@@ -22,11 +22,15 @@ from errors import (
     ERR_INVALID_DATE,
     ERR_INVALID_DURATION,
     ERR_INVALID_INTENSITY,
+    ERR_INVALID_METRIC_VALUE,
     ERR_INVALID_RANGE,
+    ERR_INVALID_TEXT,
     _is_locked_error,
     _tool_error,
 )
 from logic import (
+    MAX_NOTES_LENGTH,
+    MAX_WORKOUT_MINUTES,
     WORKOUT_INTENSITIES,
     connect_writable,
     db_error_types,
@@ -35,7 +39,10 @@ from logic import (
     parse_date,
     query_workout_sessions,
     row_class,
+    validate_metrics,
     validate_read_window,
+    validate_start_time,
+    validate_text_field,
 )
 from privacy import PRIVATE_FIELDS
 from schemas import (
@@ -133,13 +140,29 @@ def register_workout_tools(
             notes: Free-text notes, e.g. route or how it felt. Optional.
         """
         try:
-            parse_date(date, "date")
+            # Stored in canonical YYYY-MM-DD form: strptime also accepts "2026-3-5", which string comparisons
+            # in read_workout_sessions would then never match.
+            date = parse_date(date, "date").isoformat()
         except ValueError as exc:
             raise _tool_error(ERR_INVALID_DATE, str(exc)) from exc
         if not activity_type.strip():
             raise _tool_error(ERR_INVALID_ACTIVITY_TYPE, "activity_type must be a non-empty string.")
-        if duration_minutes <= 0:
-            raise _tool_error(ERR_INVALID_DURATION, "duration_minutes must be a positive integer.")
+        if not 0 < duration_minutes <= MAX_WORKOUT_MINUTES:
+            raise _tool_error(
+                ERR_INVALID_DURATION, f"duration_minutes must be a positive integer of at most {MAX_WORKOUT_MINUTES}."
+            )
+        try:
+            validate_text_field(activity_type, "activity_type")
+            validate_text_field(source, "source")
+            validate_text_field(notes, "notes", max_length=MAX_NOTES_LENGTH, allow_newlines=True)
+            validate_start_time(start_time)
+        except ValueError as exc:
+            raise _tool_error(ERR_INVALID_TEXT, str(exc)) from exc
+        try:
+            validate_metrics({"heart_rate": avg_heart_rate})
+            validate_metrics({"heart_rate": max_heart_rate})
+        except ValueError as exc:
+            raise _tool_error(ERR_INVALID_METRIC_VALUE, str(exc)) from exc
         if intensity is not None and intensity not in WORKOUT_INTENSITIES:
             raise _tool_error(
                 ERR_INVALID_INTENSITY,

@@ -85,6 +85,7 @@ from errors import (
 )
 from evidence import build_evidence
 from logic import (
+    MAX_RANGE_DAYS,
     METRIC_BOUNDS,
     compute_data_status,
     connect_writable,
@@ -275,7 +276,7 @@ def _ensure_db(db_path: Path) -> None:
     until you log data for them.
     """
     is_new = not db_path.exists()
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     conn = connect_writable(db_path)
     try:
         ensure_schema(conn)
@@ -981,6 +982,8 @@ def find_metric_correlation(
         start, end = resolve_range(start_date, end_date, default_days=90)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
+    if abs(lag_days) > MAX_RANGE_DAYS:
+        raise _tool_error(ERR_INVALID_RANGE, f"lag_days must be between -{MAX_RANGE_DAYS} and {MAX_RANGE_DAYS}.")
     series_a = _fetch_metric_series(metric_a, start, end)
     series_b = _fetch_metric_series(metric_b, start, end)
     result = find_correlations(series_a, series_b, lag_days=lag_days)
@@ -1064,8 +1067,8 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
             before it, so a 7-day recent window compares against the
             preceding 28 days.
     """
-    if days < 2:
-        raise _tool_error(ERR_INVALID_RANGE, "days must be at least 2.")
+    if not 2 <= days <= MAX_RANGE_DAYS:
+        raise _tool_error(ERR_INVALID_RANGE, f"days must be between 2 and {MAX_RANGE_DAYS}.")
     end = date_type.today()
     recent_start = end - timedelta(days=days)
     baseline_start = recent_start - timedelta(days=days * 4)
@@ -1461,7 +1464,7 @@ def day_snapshot(date: str) -> dict:
             row = rows[0] if rows else None
     except db_error_types() as exc:
         logger.error("Database error reading %s: %s", HEALTH_DB_PATH, exc)
-        raise ResourceError(f"Could not read the health database: {exc}") from exc
+        raise ResourceError("Could not read the health database. Try again, or re-run init_db.py.") from exc
 
     if row is None:
         return DailyMetricsRow(date=day.isoformat()).model_dump()
