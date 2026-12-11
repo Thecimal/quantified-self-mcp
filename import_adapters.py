@@ -56,6 +56,8 @@ Currently supported:
   routed through ingest.py with source "Garmin" (or activity deviceName). See adapt_garmin.
 - "health-auto-export" — Health Auto Export (iOS) JSON payload, routed through ingest.py with per-sample
   device provenance. See adapt_health_auto_export.
+- "healthsave" — CSV or JSON file exported by the iOS HealthSave app, routed through ingest.py with
+  per-row source provenance. See adapt_healthsave.
 
 Canonical ingestion contract (ingest.py): every adapter in ADAPTERS emits validated observations
 (AdaptedImport.canonical_records) via ingest.normalize_batch and aggregates only what the contract
@@ -2957,6 +2959,140 @@ def adapt_health_auto_export(path: Path) -> AdaptedImport:
     )
 
 
+_HEALTHSAVE_SOURCE = "HealthSave"
+_HEALTHSAVE_DAY_TOTAL_SOURCE = "Total (deduplicated)"
+_HEALTHSAVE_METRIC_MAP: dict[str, tuple[str, str]] = {
+    "step_count": ("steps", "count"),
+    "sleep_total": ("sleep_hours", "h"),
+    "resting_heart_rate": ("resting_heart_rate", "bpm"),
+    "heart_rate": ("heart_rate", "bpm"),
+    "heart_rate_variability": ("hrv_ms", "ms"),
+    "body_mass": ("weight_kg", "kg"),
+    "workout_duration": ("workout_minutes", "min"),
+    "apple_exercise_time": ("workout_minutes", "min"),
+    "dietary_water": ("water_ml", "mL"),
+}
+_HEALTHSAVE_DAY_TOTAL_METRICS = frozenset({"step_count", "dietary_water", "apple_exercise_time"})
+
+
+def _read_healthsave_rows(path: Path) -> list[Any]:
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as exc:
+        sys.exit(f"Error: couldn't read {path} as a HealthSave export: {exc}")
+    if text.lstrip().startswith("["):
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            sys.exit(f"Error: couldn't read {path} as HealthSave JSON: {exc}")
+        if not isinstance(payload, list):
+            raise RowError("HealthSave JSON root must be an array of rows")
+        return payload
+    reader = csv.DictReader(io.StringIO(text))
+    required = {"Date", "Metric", "Value", "Unit", "Source"}
+    if not reader.fieldnames or not required.issubset(reader.fieldnames):
+        raise RowError(f"{path} is not a HealthSave CSV (expected columns {', '.join(sorted(required))})")
+    return [{key.lower(): value for key, value in row.items() if key in required} for row in reader]
+
+
+def adapt_healthsave(path: Path) -> AdaptedImport:
+    """Parse a CSV or JSON file exported by the iOS HealthSave app (`--source healthsave`).
+
+    Both formats hold one row per value: CSV columns `Date,Metric,Value,Unit,Source` (later columns are
+    ignored) or a JSON array of `{"date", "metric", "value", "unit", "source"}` objects. `Date` is ISO 8601
+    with a UTC offset or `Z`. Maps `step_count`, `sleep_total` (one row per night, already merged across
+    stages and sources), `resting_heart_rate`, `heart_rate`, `heart_rate_variability` (SDNN), `body_mass`,
+    `workout_duration`, `apple_exercise_time` and `dietary_water`. Day-total metrics are exported as a
+    `Total (deduplicated)` row plus one row per source; only the total is kept where one exists, so a day is
+    not counted twice. `apple_exercise_time` is used only on days without an accepted workout.
+    """
+    rows = _read_healthsave_rows(path)
+    if not rows:
+        raise RowError(f"no rows found in HealthSave file {path}")
+
+    candidates: list[tuple[int, dict[str, Any]]] = []
+    skipped = 0
+    unsupported_types: defaultdict[str, int] = defaultdict(int)
+    for rec_idx, row in enumerate(rows):
+        if not isinstance(row, dict):
+            skipped += 1
+            continue
+        name = str(row.get("metric") or "").strip().lower()
+        mapped = _HEALTHSAVE_METRIC_MAP.get(name)
+        if mapped is None:
+            if name:
+                unsupported_types[name] += 1
+            continue
+        canonical_metric, canonical_unit = mapped
+        try:
+            ts, tz = _parse_wall_datetime(row.get("date"), f"HealthSave {name} date")
+            val = _finite_float(row.get("value"), f"HealthSave {name} value")
+            src = str(row.get("source") or "").strip() or _HEALTHSAVE_SOURCE
+            if name == "workout_duration":
+                src = re.sub(r" \([^()]*\)$", "", src) or _HEALTHSAVE_SOURCE
+            obs: dict[str, Any] = {
+                "metric": canonical_metric,
+                "timestamp": ts,
+                "value": _hae_convert_value(canonical_metric, val, str(row.get("unit") or ""), name),
+                "unit": canonical_unit,
+                "source": src,
+                "timezone": tz,
+                "healthsave_metric": name,
+            }
+            candidates.append((rec_idx, obs))
+        except (TypeError, ValueError, RowError) as exc:
+            print(f"Skipping a HealthSave row ({name}) in {path}: {exc}", file=sys.stderr)
+            skipped += 1
+
+    totals = {
+        (obs["healthsave_metric"], obs["timestamp"][:10])
+        for _, obs in candidates
+        if obs["source"] == _HEALTHSAVE_DAY_TOTAL_SOURCE
+    }
+    pending_raws: list[dict[str, Any]] = []
+    pending_indices: list[int] = []
+    exercise_time_candidates: list[dict[str, Any]] = []
+    for rec_idx, obs in candidates:
+        name = obs.pop("healthsave_metric")
+        if (
+            name in _HEALTHSAVE_DAY_TOTAL_METRICS
+            and (name, obs["timestamp"][:10]) in totals
+            and obs["source"] != _HEALTHSAVE_DAY_TOTAL_SOURCE
+        ):
+            continue
+        if name == "apple_exercise_time":
+            exercise_time_candidates.append(obs)
+        else:
+            pending_raws.append(obs)
+            pending_indices.append(rec_idx)
+
+    if not pending_raws and not exercise_time_candidates and skipped == 0:
+        raise RowError(f"no supported metrics found in HealthSave file {path}")
+
+    def report(_idx: int, reason: str) -> None:
+        print(f"Skipping a {_HEALTHSAVE_SOURCE} record in {path}: {reason}", file=sys.stderr)
+
+    accepted_primary, primary_skipped = _validate_record_observations(pending_raws, pending_indices, report)
+    accepted_workout_days = {c.timestamp[:10] for _, c in accepted_primary if c.metric == "workout_minutes"}
+    fallback_raws = [obs for obs in exercise_time_candidates if obs["timestamp"][:10] not in accepted_workout_days]
+    accepted_fallback, fallback_skipped = _validate_record_observations(
+        fallback_raws, list(range(len(fallback_raws))), report
+    )
+    skipped += primary_skipped + fallback_skipped
+
+    canonical_records = [c for _, c in accepted_primary] + [c for _, c in accepted_fallback]
+    canonical_records.sort(key=lambda c: (c.timestamp, c.metric, c.value, c.source or ""))
+    rows_out, present_columns = _rollup_canonical_records(canonical_records)
+    return AdaptedImport(
+        rows=rows_out,
+        present_columns=present_columns,
+        skipped=skipped,
+        raw_measurements=[_canonical_to_raw(c) for c in canonical_records],
+        unsupported_types=dict(unsupported_types),
+        canonical_records=canonical_records,
+    )
+
+
 def detect_adapter(path: Path) -> str:
     """Best-effort guess at which adapter a source file needs, by file
     extension (or zip contents for an Apple Health export.zip). Only used for
@@ -2986,4 +3122,5 @@ ADAPTERS: dict[str, Callable[[Path], AdaptedImport]] = {
     "fitbit": adapt_fitbit,
     "garmin": adapt_garmin,
     "health-auto-export": adapt_health_auto_export,
+    "healthsave": adapt_healthsave,
 }

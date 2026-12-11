@@ -113,6 +113,7 @@ quantified-self-init-db --demo
 # Or import your own wearable exports:
 quantified-self-init-db export.zip                 # Apple Health (.zip or export.xml)
 quantified-self-init-db hae.json --source health-auto-export # Health Auto Export JSON (iOS)
+quantified-self-init-db healthsave_export.csv --source healthsave # HealthSave CSV or JSON (iOS)
 quantified-self-init-db garmin_export.zip --source garmin    # Garmin Connect GDPR JSON / CSV
 quantified-self-init-db takeout-fitbit.zip --source fitbit   # Fitbit Google Takeout JSON / CSV
 quantified-self-init-db oura.json --source oura    # Oura Ring API (v2)
@@ -229,6 +230,7 @@ Every adapter below is exercised by the test suite, but **only against synthetic
 | :--- | :--- | :--- | :--- |
 | **Apple Health** | `.zip` / `export.xml` | 🧪 Synthetic/fixture-tested | Stream-parsed via `iterparse`; tests use a generated `export.xml`, not a real device export |
 | **Health Auto Export** | JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/health_auto_export_sample.json` |
+| **HealthSave** | CSV / JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/healthsave_sample.csv`; free exports cover up to 7 days at a time, longer ranges need its one-time Pro purchase |
 | **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; real-account validation wanted (see Contributing) |
 | **Fitbit** | Google Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/fitbit_sample.json`; real-account validation wanted (see Contributing) |
 | **Oura** | API v2 JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures, not the live Oura API |
