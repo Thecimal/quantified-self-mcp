@@ -401,6 +401,15 @@ def _failure_reason(exc: BaseException, source_path: Path) -> str:
     return f"{name} while reading the source file; re-run the importer in a terminal for the details"
 
 
+def _load_failure_reason(exc: BaseException) -> str:
+    """The reason recorded for a run that failed while writing to the database. Like _failure_reason, only the
+    exception class is kept: `imports.error` is read back by get_import_status, and a load-stage message can quote
+    a metric name or value from the file, a database path, or other text that should not reach a model."""
+    if isinstance(exc, KeyboardInterrupt):
+        return "the import was interrupted"
+    return f"{type(exc).__name__} while writing to the database; re-run the importer in a terminal for the details"
+
+
 def _read_source_or_record_failure(db_path: Path, adapter_name: str, source_path: Path, read, *args):
     """Call read(*args), the step that parses the source file. If it raises, record the run as failed in `imports`
     before re-raising, so get_data_status reports IMPORT_FAILED instead of CURRENT. Before this, only a failure
@@ -498,7 +507,7 @@ def init_health_db(
             stats = import_measurements(conn, adapter_name, daily_rows + raw_measurements, replace=replace)
         except BaseException as exc:
             try:
-                record_import_finish(conn, import_id, "failed", error=f"{type(exc).__name__}: {exc}")
+                record_import_finish(conn, import_id, "failed", error=_load_failure_reason(exc))
             except Exception:
                 print("Warning: could not record the failed import in the imports table.", file=sys.stderr)
             raise

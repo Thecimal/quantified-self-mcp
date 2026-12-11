@@ -29,6 +29,8 @@ ERR_INVALID_METRIC = "invalid_metric"
 ERR_INVALID_ACTIVITY_TYPE = "invalid_activity_type"
 ERR_INVALID_DURATION = "invalid_duration"
 ERR_INVALID_INTENSITY = "invalid_intensity"
+ERR_EXPORT_FAILED = "export_failed"
+ERR_INVALID_TEXT = "invalid_text"
 
 
 def _tool_error(code: str, message: str) -> ToolError:

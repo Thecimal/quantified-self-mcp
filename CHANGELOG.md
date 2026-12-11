@@ -7,6 +7,20 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Security
+
+- **Interrupted imports no longer commit partial changes** — `db/invariant.py: bulk_insert_measurements` rolls back on any `BaseException`, so Ctrl-C during the database phase of an import leaves existing rows unchanged.
+- **Simultaneous imports no longer double data** — `logic.import_measurements` holds an advisory per-database lock (`<db>.import-lock`) while it compares and writes.
+- **v7 migration is re-runnable after an interruption** instead of failing every later start with `no such column: steps`.
+- **Owner-only files** — new databases (and their `-wal`/`-shm`), backups, restored databases, `*.pre-restore-*` copies and CSV exports are created `0600`; newly created data and backup directories are `0700`. Existing files keep their modes.
+- **Backup and restore** — `create_backup` publishes with a hard link so it can never overwrite a file that appears at the destination; `restore_backup` swaps the restored file in atomically, so the database path is never empty during a restore.
+- **`export_health_data_csv` refuses symbolic links** at the export file and the `exports/` directory (`O_NOFOLLOW`).
+- **Zip bombs** — archive members read into memory are limited to 512 MiB, and any member inflating more than 300x (above 64 MiB) is refused (`import_adapters._check_zip_member`).
+- **Health Connect** exports containing non-object records skip them instead of aborting the import.
+- **Error text** — `imports.error` records only the exception class for load-stage failures, and the `health://day/{date}` resource no longer returns raw database error text.
+- **Write-tool input limits** — `log_measurement` and `log_workout_session` reject over-long text and control characters, `log_workout_session` stores a canonical date and bounds duration, heart rate and start time, and `get_recent_changes`/`find_metric_correlation` bound `days`/`lag_days`. Inputs that used to be accepted may now be rejected with an `invalid_*` error.
+- **Docs** — `SECURITY.md` and `docs/security/` now describe the threat model, data flow, incident response, secure development and an internal (non-certified) readiness assessment; README statements about telemetry and private fields were corrected.
+
 ### Added
 
 - **Privacy-safe MCP tool-routing observability** — `telemetry.py` adds a FastMCP middleware (registered in `server.py`) that records every tool call centrally as an allowlisted record: tool name, success, duration, a closed-set error category, request id, timestamp, and the evaluator's correlation label and version. Arguments, results, prompts and error messages are never read, an unknown tool name is not recorded, and a telemetry failure never affects a tool. Records are kept in a bounded in-memory buffer; `QS_TOOL_TELEMETRY_PATH` opts in to an owner-only JSON-lines file. `eval/agent/routing.py` classifies each call against the scenario's explicit expectations (`correct`, `broad_tool`, `incorrect_tool`, `missing_required`, `unclassified`) using a new optional `routing:` block, and writes a deterministic `routing_report.json` (also `python -m eval.agent --routing-report RUN_DIR`). Five scenarios now mark `read_health_data` as broad. No tool name or argument schema changed (`tests/test_tool_telemetry.py`, `tests/test_agent_routing_eval.py`).

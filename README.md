@@ -156,13 +156,15 @@ Most health apps either trap your data in a closed cloud dashboard or feed raw n
 | **Atomic Snapshots** | ⚠️ Manual exports | ❌ None | ✅ **WAL-safe backup/restore** |
 
 ### 🔒 Local Storage vs. Where Inference Runs
-Your database and MCP server run locally in SQLite with no proprietary health cloud or telemetry. **Local storage is not local inference:** if you connect a cloud assistant (like Claude Desktop or Cursor), the JSON returned by tool calls goes to that LLM provider. For end-to-end local privacy, pair the server with a local model via **LM Studio** or **Ollama**.
+Your database and MCP server run locally in SQLite with no proprietary health cloud, and this project's own code makes no network calls and sends no telemetry (optional local call logging is off unless you set `QS_TOOL_TELEMETRY_PATH`). The FastMCP framework it runs on may check PyPI for a newer FastMCP release at start-up; set `FASTMCP_CHECK_FOR_UPDATES=off` to disable that. **Local storage is not local inference:** if you connect a cloud assistant (like Claude Desktop or Cursor), the JSON returned by tool calls goes to that LLM provider. For end-to-end local privacy, pair the server with a local model via **LM Studio** or **Ollama**.
 
 You can also redact specific sensitive metrics from being exposed to any AI client:
 ```bash
 export HEALTH_PRIVATE_FIELDS=weight_kg,mood
 ```
-*Private fields remain stored in SQLite for your own records, but are blocked from all AI queries and analytics.*
+*Private field values remain stored in SQLite (in plaintext) for your own records, and are withheld from tool results and analytics. This is a filter on what tools return, not a security boundary: some metadata about private entries (for example when they were logged) can still be visible to a connected client, a misspelled field name disables the protection, and the write tools can still change private metrics. See [SECURITY.md](SECURITY.md).*
+
+**Encryption at rest is optional and off by default.** `health.db` is an ordinary SQLite file unless you set `HEALTH_DB_PASSPHRASE` and install the optional SQLCipher package (`pip install quantified-self-mcp[encryption]`); then the database, its write-ahead log and `quantified-self-backup` files are encrypted. CSV files from `export_health_data_csv` are never encrypted. Full-disk encryption is the recommended baseline either way.
 
 ---
 
@@ -299,7 +301,7 @@ Deep-dive documentation and technical specs:
 * **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)**
 * **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](docs/apple-health-auto-sync.md)**
 * **[Client Setup Guides](docs/clients/)**
-* **[Security & Threat Model](SECURITY.md)**
+* **[Security Policy](SECURITY.md)** · [Threat Model](docs/security/THREAT_MODEL.md) · [Data Flow](docs/security/DATA_FLOW.md) · [Readiness Assessment (internal, not a certification)](docs/security/SECURITY_READINESS.md)
 * **[Contribution Guidelines](CONTRIBUTING.md)**
 * **[Changelog](CHANGELOG.md)**
 
