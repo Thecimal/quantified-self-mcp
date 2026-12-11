@@ -107,7 +107,7 @@ def create_backup(db_path: Path, dest: Path) -> dict:
         raise BackupError(f"There is no database at {db_path}, so there is nothing to back up.")
     if dest.exists():
         raise BackupError(f"{dest} already exists. A backup is never overwritten; choose a new file name.")
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staged = dest.with_name(f".{dest.name}.partial-{os.getpid()}")
     try:
         try:
@@ -116,7 +116,16 @@ def create_backup(db_path: Path, dest: Path) -> dict:
             raise BackupError(f"Could not read the database at {db_path} ({exc}); no backup was written.") from exc
         facts = _check_database(staged)
         os.chmod(staged, 0o600)  # health data: owner-only, whatever the umask
-        os.replace(staged, dest)
+        try:
+            os.link(staged, dest)  # fails if dest exists, even if it appeared after the check above
+        except FileExistsError as exc:
+            raise BackupError(f"{dest} already exists. A backup is never overwritten; choose a new file name.") from exc
+        except OSError:  # a filesystem without hard links: fall back to a rename
+            if dest.exists():
+                raise BackupError(
+                    f"{dest} already exists. A backup is never overwritten; choose a new file name."
+                ) from None
+            os.replace(staged, dest)
     finally:
         _remove_database_files(staged)
     return facts
@@ -149,7 +158,7 @@ def _require_unused(db_path: Path) -> None:
 def restore_backup(backup_path: Path, db_path: Path) -> dict:
     backup_path, db_path = Path(backup_path), Path(db_path)
     facts = _check_database(backup_path)  # nothing is touched until the backup is known to be good
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     staged = db_path.with_name(f".{db_path.name}.restore-{os.getpid()}")
     aside: Path | None = None
     try:
@@ -168,17 +177,32 @@ def restore_backup(backup_path: Path, db_path: Path) -> dict:
                 attempt += 1
                 aside = db_path.with_name(f"{db_path.name}.pre-restore-{stamp}-{attempt}")
             moved: list[str] = []
+            linked = False
             try:
-                for suffix in _SIDECARS:
+                for suffix in _SIDECARS[1:]:  # leftover -wal/-shm must never be applied to the restored file
                     current = Path(str(db_path) + suffix)
                     if current.exists():
                         os.replace(current, Path(str(aside) + suffix))
                         moved.append(suffix)
+                try:
+                    # Keep the current database under its new name with a hard link, then swap the restored file
+                    # in with one atomic rename: db_path is never missing, so a crash cannot leave no database.
+                    os.link(db_path, aside)
+                    linked = True
+                except OSError:  # no hard links on this filesystem: move it aside (a brief window without one)
+                    os.replace(db_path, aside)
+                    moved.append("")
                 os.replace(staged, db_path)
             except OSError as exc:
                 for suffix in moved:  # put the previous database back exactly as it was
                     os.replace(Path(str(aside) + suffix), Path(str(db_path) + suffix))
+                if linked:
+                    aside.unlink(missing_ok=True)
                 raise BackupError(f"Could not replace {db_path} ({exc}); the previous database was kept.") from exc
+            for suffix in _SIDECARS:  # the previous database is plaintext health data: owner-only
+                kept = Path(str(aside) + suffix)
+                if kept.exists():
+                    os.chmod(kept, 0o600)
         else:
             os.replace(staged, db_path)
     finally:

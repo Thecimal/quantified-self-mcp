@@ -25,6 +25,7 @@ from errors import (
     ERR_INVALID_METRIC,
     ERR_INVALID_METRIC_VALUE,
     ERR_INVALID_RANGE,
+    ERR_INVALID_TEXT,
     ERR_INVALID_TIMESTAMP,
     _is_locked_error,
     _tool_error,
@@ -42,6 +43,7 @@ from logic import (
     row_class,
     validate_metrics,
     validate_read_window,
+    validate_text_field,
 )
 from logic import (
     get_metric_provenance as _get_metric_provenance,
@@ -207,6 +209,13 @@ def register_measurement_tools(
         timestamp = _wall_clock(timestamp)
         if not metric.strip():
             raise _tool_error(ERR_INVALID_METRIC, "metric must be a non-empty string.")
+        try:
+            validate_text_field(metric, "metric")
+            validate_text_field(unit, "unit")
+            validate_text_field(source, "source")
+            validate_text_field(source_type, "source_type")
+        except ValueError as exc:
+            raise _tool_error(ERR_INVALID_TEXT, str(exc)) from exc
         # Same bounds log_daily_metric and the CSV importers enforce. Without it an absurd value is stored
         # and flows into daily_metrics: mood=99 corrupts baselines and claims, and e.g. steps=1e308 makes
         # get_baseline/trend/explain/recent-changes raise OverflowError. Also rejects NaN/inf (the

@@ -162,7 +162,10 @@ def test_failed_load_is_recorded_and_leaves_existing_data_untouched(tmp_path, mo
     assert conn.execute("SELECT date, value FROM daily_metrics").fetchall() == [("2026-01-01", 100.0)]
     status, error = conn.execute("SELECT status, error FROM imports ORDER BY id DESC LIMIT 1").fetchone()
     assert status == "failed"
-    assert error == "RuntimeError: disk on fire"
+    # Only the exception class is recorded: imports.error is returned to the model by get_import_status, and the
+    # message of a load-stage failure can quote values or paths ("disk on fire" must not reach it).
+    assert error.startswith("RuntimeError while writing to the database")
+    assert "disk on fire" not in error
 
 
 @pytest.fixture

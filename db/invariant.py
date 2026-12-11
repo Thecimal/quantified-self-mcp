@@ -161,7 +161,10 @@ def bulk_insert_measurements(
                 ],
             )
             conn.commit()
-        except Exception:
+        except BaseException:
+            # BaseException, not Exception: Ctrl-C (KeyboardInterrupt) and SystemExit must roll back too. The
+            # finally block below runs executescript, which COMMITS any open transaction first, so without this
+            # an interrupt would make the purge and a partial insert permanent.
             conn.rollback()
             raise
     finally:

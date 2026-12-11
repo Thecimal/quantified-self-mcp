@@ -320,6 +320,41 @@ def _find_apple_health_zip_member(names: list[str]) -> str | None:
     return sorted(candidates)[0] if candidates else None
 
 
+# Zip archives are read by streaming (Apple Health) or by loading a whole member into memory (every other adapter).
+# A zip bomb is a few hundred KB that inflates to gigabytes, so a member is refused when it is implausibly large or
+# implausibly compressible. ZipExtFile stops reading at the size declared in the archive's directory, so the declared
+# size is also the most a read can return. Module constants so tests can lower them.
+MAX_ARCHIVE_MEMBER_BYTES = 512 * 1024 * 1024  # most one member read fully into memory (JSON/CSV) may inflate to
+MAX_ARCHIVE_RATIO = 300  # inflated:compressed ratio above which a member over MIN_RATIO_CHECK_BYTES is refused
+MIN_RATIO_CHECK_BYTES = 64 * 1024 * 1024  # real exports compress ~10:1; below this size the ratio is not checked
+
+
+def _check_zip_member(info: zipfile.ZipInfo, *, whole_member: bool) -> None:
+    """Refuse a zip member that looks like a decompression bomb, before any of it is inflated."""
+    label = Path(info.filename).name[:80]
+    if whole_member and info.file_size > MAX_ARCHIVE_MEMBER_BYTES:
+        sys.exit(
+            f"Error: archive member {label!r} would inflate to {info.file_size:,} bytes, over the "
+            f"{MAX_ARCHIVE_MEMBER_BYTES:,}-byte limit; refusing to read it."
+        )
+    if info.file_size > MIN_RATIO_CHECK_BYTES and info.file_size > MAX_ARCHIVE_RATIO * max(info.compress_size, 1):
+        sys.exit(
+            f"Error: archive member {label!r} inflates {info.file_size // max(info.compress_size, 1):,}x "
+            "(a real export compresses about 10x); refusing to read it as a possible decompression bomb."
+        )
+
+
+def _read_zip_member(zf: zipfile.ZipFile, name: str) -> bytes:
+    """The decompressed bytes of one archive member, bounded by _check_zip_member and MAX_ARCHIVE_MEMBER_BYTES."""
+    info = zf.getinfo(name)
+    _check_zip_member(info, whole_member=True)
+    with zf.open(info) as fh:
+        data = fh.read(MAX_ARCHIVE_MEMBER_BYTES + 1)
+    if len(data) > MAX_ARCHIVE_MEMBER_BYTES:
+        sys.exit(f"Error: archive member {Path(name).name[:80]!r} is over the {MAX_ARCHIVE_MEMBER_BYTES:,}-byte limit.")
+    return data
+
+
 @contextlib.contextmanager
 def _open_apple_health_xml(path: Path) -> Iterator[IO[bytes]]:
     """Open an Apple Health export.xml directly or stream it from export.zip."""
@@ -329,6 +364,7 @@ def _open_apple_health_xml(path: Path) -> Iterator[IO[bytes]]:
                 member = _find_apple_health_zip_member(zf.namelist())
                 if member is None:
                     sys.exit(f"Error: {path} is a zip archive with no export.xml inside.")
+                _check_zip_member(zf.getinfo(member), whole_member=False)
                 with zf.open(member) as fh:
                     yield fh
         except zipfile.BadZipFile as exc:
@@ -754,7 +790,7 @@ def _read_health_connect_json(path: Path) -> Any:
                     sys.exit(f"Error: {path} is a zip archive with no .json files.")
                 all_records: list[Any] = []
                 for name in sorted(json_names):
-                    payload = json.loads(zf.read(name).decode("utf-8"))
+                    payload = json.loads(_read_zip_member(zf, name).decode("utf-8"))
                     recs = payload.get("records", payload) if isinstance(payload, dict) else payload
                     if isinstance(recs, list):
                         all_records.extend(recs)
@@ -998,6 +1034,8 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
 
     for index, record in enumerate(records):
         try:
+            if not isinstance(record, dict):
+                raise RowError("record is not a JSON object")
             rtype = record.get("recordType")
             metadata = record.get("metadata")
             record_id = metadata.get("id") if isinstance(metadata, dict) else None
@@ -1722,10 +1760,11 @@ def _iter_export_files(path: Path, label: str) -> tuple[list[tuple[str, str]], l
                         continue
                     low = name.lower()
                     if low.endswith(".csv"):
-                        csv_texts.append((Path(name).name, zf.read(name).decode("utf-8-sig")))
+                        csv_texts.append((Path(name).name, _read_zip_member(zf, name).decode("utf-8-sig")))
                     elif low.endswith(".json"):
                         try:
-                            json_payloads.append((Path(name).name, json.loads(zf.read(name).decode("utf-8"))))
+                            payload = json.loads(_read_zip_member(zf, name).decode("utf-8"))
+                            json_payloads.append((Path(name).name, payload))
                         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
                             print(f"Skipping unreadable JSON {name} in {path}: {exc}", file=sys.stderr)
         except zipfile.BadZipFile as exc:
