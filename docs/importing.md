@@ -1,7 +1,7 @@
 # Importing Health Data
 
 Quantified Self MCP stores your health history in a local SQLite database (`data/health.db`).
-You can import data from CSV exports, Apple Health (`.zip` or `export.xml`), Health Auto Export JSON, Garmin Connect GDPR JSON/CSV, Fitbit Google Takeout JSON/CSV, Oura Ring API (v2) JSON, Android Health Connect JSON, Google Fit Takeout, or WHOOP Developer API (v2) JSON using `quantified-self-init-db` (or `python init_db.py`).
+You can import data from CSV exports, Apple Health (`.zip` or `export.xml`), Health Auto Export JSON, HealthSave CSV/JSON, Garmin Connect GDPR JSON/CSV, Fitbit Google Takeout JSON/CSV, Oura Ring API (v2) JSON, Android Health Connect JSON, Google Fit Takeout, or WHOOP Developer API (v2) JSON using `quantified-self-init-db` (or `python init_db.py`).
 
 ## Quick Start
 
@@ -17,6 +17,9 @@ quantified-self-init-db export.zip
 
 # From Health Auto Export (iOS JSON)
 quantified-self-init-db hae.json --source health-auto-export
+
+# From HealthSave (iOS CSV or JSON)
+quantified-self-init-db healthsave_export.csv --source healthsave
 
 # From Garmin Connect GDPR export (.zip, directory, JSON, or Activities.csv)
 quantified-self-init-db garmin_export.zip --source garmin
@@ -208,6 +211,16 @@ quantified-self-init-db hae.json --source health-auto-export --report
 
 Supports `step_count`, `sleep_analysis`, `resting_heart_rate`, `heart_rate`, `heart_rate_variability`, `weight_body_mass` / `body_mass` (`lb` -> `kg`), `apple_exercise_time`, `dietary_water` (`L` / `fl_oz_us` -> `mL`), and `workouts` (avoiding double-counting `apple_exercise_time` on days with workouts).
 
+### 10. HealthSave CSV or JSON (`--source healthsave`)
+
+Import a file exported by the iOS **HealthSave** app (`healthsave_export_<timestamp>.csv` or `.json`). Both hold one row per value (`Date,Metric,Value,Unit,Source`, or a JSON array of `{"date", "metric", "value", "unit", "source"}` objects):
+
+```bash
+quantified-self-init-db healthsave_export.csv --source healthsave --report
+```
+
+Supports `step_count`, `sleep_total` (one merged row per night), `resting_heart_rate`, `heart_rate`, `heart_rate_variability` (SDNN), `body_mass` (`lb` -> `kg`), `workout_duration`, `apple_exercise_time` and `dietary_water`. Day totals (steps, water, exercise time) are exported as a `Total (deduplicated)` row plus one row per source; only the total is kept, so a day is not counted twice. `apple_exercise_time` is used only on days without a workout. Other metrics (sleep stages, workout calories, nutrition and so on) are listed as unmapped in `--report`. HealthSave's free exports cover up to 7 days at a time; longer ranges need its one-time Pro purchase.
+
 ---
 
 ## Import Options & CLI Flags
@@ -215,7 +228,7 @@ Supports `step_count`, `sleep_analysis`, `resting_heart_rate`, `heart_rate`, `he
 | Flag | Description |
 | --- | --- |
 | `--demo` | Seed the database with 60 days of synthetic health data for instant testing without an external file. |
-| `--source {auto,csv,apple-health,health-connect,google-fit,whoop,oura,fitbit,garmin,health-auto-export}` | Explicitly declare format. Defaults to auto-detection (`.xml` or an Apple Health `export.zip` -> `apple-health`, otherwise `csv`; JSON formats always require `--source`). |
+| `--source {auto,csv,apple-health,health-connect,google-fit,whoop,oura,fitbit,garmin,health-auto-export,healthsave}` | Explicitly declare format. Defaults to auto-detection (`.xml` or an Apple Health `export.zip` -> `apple-health`, otherwise `csv`; JSON formats always require `--source`). |
 | `--replace` | Wipe existing tables before importing instead of incrementally appending/upserting. |
 | `--report` | Print detailed import metrics: date range, records imported, skipped records, and unmapped types. |
 | `--map COLUMN=HEADER` | Rename CSV columns to standard schema names (repeatable). |
