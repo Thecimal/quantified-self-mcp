@@ -2,22 +2,24 @@
 
 ## Supported Versions
 
-Security fixes are generally provided for the latest version of Quantified Self MCP.
+Quantified Self MCP is pre-1.0 and maintained by one person. Security fixes are
+provided for the latest release only.
 
 If you are using an older version, please upgrade to the latest release before
 reporting an issue whenever possible.
 
 | Version | Supported |
 | --- | --- |
-| Latest release | Yes |
-| Older releases | Best effort |
+| Latest release (currently 0.9.x) | Yes |
+| Older releases | Best effort, no commitment |
 
 ## Reporting a Vulnerability
 
 Please do **not** report security vulnerabilities through public GitHub issues.
 
 If you discover a security vulnerability, please use GitHub's private
-vulnerability reporting feature for this repository when available.
+vulnerability reporting for this repository (Security tab → "Report a
+vulnerability"). It is enabled on `Thecimal/quantified-self-mcp`.
 
 If private reporting is not available, contact the project maintainer privately
 at `behnoud.mhm@gmail.com`.
@@ -71,3 +73,76 @@ reasonable effort to:
 4. Develop, review, and test a fix or workaround.
 5. Release a patch release and publish a security advisory.
 
+The timelines above are goals for a single maintainer, not contractual
+commitments, and there is no bug bounty.
+
+## Disclosure
+
+Please give the maintainer a reasonable chance to release a fix before you
+disclose a vulnerability publicly. When a fix ships, it is noted in
+[`CHANGELOG.md`](CHANGELOG.md) and, where the impact justifies it, in a GitHub
+security advisory.
+
+## Security Update Policy
+
+- Fixes go into a new patch release of the latest version, published to PyPI.
+  Nothing is back-ported to older releases.
+- To receive fixes, upgrade the package (`pip install -U quantified-self-mcp`, or
+  `uvx` which resolves the latest release) and restart your MCP client.
+- Watch the repository's releases and [`CHANGELOG.md`](CHANGELOG.md) for security
+  notes. There is no automatic update mechanism and no notification channel
+  beyond GitHub itself.
+- The dependency ranges in `pyproject.toml` are open-ended within a major
+  version, so `pip install -U` also picks up security fixes in `fastmcp` and
+  `pydantic`.
+
+## What This Project Does and Does Not Protect
+
+This is a local, single-user tool. These statements describe what the code does
+today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
+[`docs/security/DATA_FLOW.md`](docs/security/DATA_FLOW.md) for the evidence.
+
+- **Storage is local, inference may not be.** The server makes no model calls of
+  its own, but every tool result is delivered to whichever AI client you connect.
+  If that client uses a cloud model, the data it returns goes to that provider.
+- **Encryption at rest is optional and off by default.** `health.db` is a plain
+  SQLite file unless you set `HEALTH_DB_PASSPHRASE` *and* install the optional
+  `sqlcipher3-binary` package (`pip install quantified-self-mcp[encryption]`), in
+  which case the database, its write-ahead log and backups made with
+  `quantified-self-backup` are encrypted. CSV files written by
+  `export_health_data_csv` are always plaintext. Full-disk encryption of your
+  machine is the baseline recommendation.
+- **File permissions.** Databases, backups and exports created by current
+  releases are owner-only (`0600`). Files created by earlier releases keep the
+  permissions they have; restrict them yourself if the machine is shared.
+- **`HEALTH_PRIVATE_FIELDS` is a filter on what tools return**, not a security
+  boundary. Private values stay in the database in plaintext, a misspelled name
+  disables the protection, and some metadata about private rows (for example when
+  they were logged) can still be visible to a connected client. The write tools
+  can still write or clear private metrics.
+- **The default transport is stdio**, which trusts the process that launched the
+  server. There is no authentication and no per-tool permission system. The HTTP
+  transport (enabled by setting `PORT` or `--transport http`) has no
+  authentication and does not validate `Host` or `Origin` headers: use it only
+  on loopback, never on an untrusted network, and never expose it to a browser
+  you do not trust.
+- **Imported files are untrusted input.** Text inside them (source names,
+  activity types, notes) is stored and later returned to your AI client, where it
+  could be read as an instruction (prompt injection). Import only exports you
+  trust.
+- **A compromised user account or operating system defeats everything here.**
+  Anything that can run as you can read the database, the passphrase in your
+  environment, and your backups.
+
+No certification or compliance claim is made. This project is not SOC 2, HIPAA
+or HITRUST certified and has not been independently audited; see
+[`docs/security/SECURITY_READINESS.md`](docs/security/SECURITY_READINESS.md) for
+an internal self-assessment.
+
+## Related Documents
+
+- [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md)
+- [`docs/security/DATA_FLOW.md`](docs/security/DATA_FLOW.md)
+- [`docs/security/INCIDENT_RESPONSE.md`](docs/security/INCIDENT_RESPONSE.md)
+- [`docs/security/SECURE_DEVELOPMENT.md`](docs/security/SECURE_DEVELOPMENT.md)
+- [`docs/security/SECURITY_READINESS.md`](docs/security/SECURITY_READINESS.md)

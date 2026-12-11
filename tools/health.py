@@ -13,12 +13,14 @@ these back in.
 """
 
 import csv
+import os
 
 from mcp.types import ToolAnnotations
 
 from errors import (
     ERR_DATABASE_ERROR,
     ERR_DATABASE_LOCKED,
+    ERR_EXPORT_FAILED,
     ERR_INVALID_DATE,
     ERR_INVALID_FIELD,
     ERR_INVALID_METRIC_VALUE,
@@ -231,10 +233,26 @@ def register_health_tools(
             ) from exc
 
         export_dir = db_path.parent / "exports"
-        export_dir.mkdir(parents=True, exist_ok=True)
+        if export_dir.is_symlink():
+            raise _tool_error(
+                ERR_EXPORT_FAILED, "The exports directory is a symbolic link; refusing to write through it."
+            )
+        export_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         out_path = export_dir / f"health_export_{start.isoformat()}_to_{end.isoformat()}.csv"
 
-        with out_path.open("w", newline="", encoding="utf-8") as f:
+        # O_NOFOLLOW: an export file name is predictable, so a symbolic link planted there would otherwise make
+        # this tool truncate and overwrite whatever file it points to. 0600: the file is health data.
+        try:
+            fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+        except OSError as exc:
+            logger.error("Could not open export file %s: %s", out_path, exc)
+            raise _tool_error(
+                ERR_EXPORT_FAILED,
+                "Could not write the export file (the target may be a symbolic link or not writable).",
+            ) from exc
+        with os.fdopen(fd, "w", newline="", encoding="utf-8") as f:
+            if hasattr(os, "fchmod"):
+                os.fchmod(f.fileno(), 0o600)  # an export from an earlier release may already exist with 0644
             writer = csv.writer(f)
             writer.writerow(["date", *metric_columns])
             for row in rows:

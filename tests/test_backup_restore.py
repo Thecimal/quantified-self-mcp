@@ -317,7 +317,17 @@ def _fail_replace_of(monkeypatch, name_prefix: str):
             raise OSError("simulated failure (disk full, permissions, power loss)")
         return real_replace(src, dst, *args, **kwargs)
 
+    real_link = os.link
+
+    def flaky_link(src, dst, *args, **kwargs):
+        # create_backup publishes with os.link (which cannot overwrite) and falls back to os.replace; a failure of
+        # the final publish step has to fail both for this to model "the rename did not happen".
+        if Path(src).name.startswith(name_prefix):
+            raise OSError("simulated failure (disk full, permissions, power loss)")
+        return real_link(src, dst, *args, **kwargs)
+
     monkeypatch.setattr(backup.os, "replace", flaky)
+    monkeypatch.setattr(backup.os, "link", flaky_link)
 
 
 def test_a_restore_interrupted_at_the_final_swap_puts_the_previous_database_back(db, tmp_path, monkeypatch):

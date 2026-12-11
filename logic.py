@@ -22,6 +22,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -29,7 +30,13 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None  # type: ignore[assignment]
+
 from db import invariant as db_invariant
+from ingest import MAX_TEXT_LENGTH
 from metric_registry import METRICS, metric_bounds
 
 logger = logging.getLogger("quantified-self-mcp")
@@ -222,6 +229,14 @@ def _migrate_v7_project_daily_metrics_from_measurements(conn: sqlite3.Connection
     (the rename freed the name), and repair() populates it from
     measurements, migrated rows included.
     """
+    existing_columns = {row[1] for row in conn.execute("PRAGMA table_info(daily_metrics)")}
+    if "metric" in existing_columns or not existing_columns:
+        # An earlier run of this migration was interrupted after it had already moved the wide table aside
+        # (user_version is only advanced after it returns). Its data is migrated and the wide table is gone, so
+        # redo only the idempotent tail instead of failing on the wide-table SELECT below forever.
+        db_invariant.bootstrap(conn)
+        db_invariant.repair(conn)
+        return
     columns = ", ".join(_V6_DAILY_METRICS_COLUMNS)
     rows = conn.execute(f"SELECT date, {columns} FROM daily_metrics").fetchall()
     imported_at = datetime.now().isoformat(timespec="seconds")
@@ -535,6 +550,19 @@ def _apply_encryption_key(conn: sqlite3.Connection, module, db_path: Any) -> Non
         ) from exc
 
 
+def _create_owner_only(db_path: Any) -> None:
+    """Create an empty database file readable by its owner only (0600) if there is none yet. SQLite makes the
+    -wal and -shm files with the main file's permissions, and an empty file is a valid new database, so a database
+    created here is private whatever the umask. An existing file is never touched (its mode is the user's choice)."""
+    name = str(db_path)
+    if not name or name == ":memory:" or name.startswith("file:"):
+        return
+    try:
+        os.close(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except OSError:
+        pass  # exists already, or not creatable: SQLite reports the real problem when it opens the file
+
+
 def connect_writable(db_path: Any) -> sqlite3.Connection:
     """Open db_path for writing, with a busy_timeout set so a momentary
     lock from a concurrent writer causes a short wait instead of an
@@ -545,6 +573,7 @@ def connect_writable(db_path: Any) -> sqlite3.Connection:
     — see "Database encryption" above this function.
     """
     module = _db_module()
+    _create_owner_only(db_path)
     conn = module.connect(str(db_path))
     _apply_encryption_key(conn, module, db_path)
     conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
@@ -852,7 +881,36 @@ def _prefix_upper_bound(day: str) -> str | None:
     return day[:-1] + chr(ord(day[-1]) + 1)
 
 
+@contextmanager
+def _import_lock(conn: sqlite3.Connection) -> Iterator[None]:
+    """Hold an exclusive advisory lock on `<database>.import-lock` while one import compares and writes.
+
+    import_measurements reads what the importer already stored, decides what is new, and only then takes SQLite's
+    write lock. Two imports running at once (two terminals, or an importer and a sync job) could therefore both
+    decide every row is new and both insert it. Serialising them makes the second compare against the first's
+    committed rows. A database with no file (in-memory) or a platform without fcntl is not locked."""
+    path = next((file for _seq, name, file in conn.execute("PRAGMA database_list") if name == "main" and file), None)
+    if path is None or fcntl is None:
+        yield
+        return
+    fd = os.open(path + ".import-lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
 def import_measurements(
+    conn: sqlite3.Connection, importer: str, rows: list[dict[str, Any]], replace: bool = False
+) -> dict[str, Any]:
+    """Incrementally load `rows` for `importer` (semantics documented on _import_measurements_locked), one import
+    at a time per database file."""
+    with _import_lock(conn):
+        return _import_measurements_locked(conn, importer, rows, replace)
+
+
+def _import_measurements_locked(
     conn: sqlite3.Connection, importer: str, rows: list[dict[str, Any]], replace: bool = False
 ) -> dict[str, Any]:
     """Incrementally load `rows` as bulk_import_measurements does, and report what changed.
@@ -1578,6 +1636,43 @@ def validate_metrics(metrics: dict[str, Any]) -> None:
         low, high, label = METRIC_BOUNDS[name]
         if not (low <= value <= high):
             raise ValueError(f"{label} must be between {low} and {high}, got {value}")
+
+
+MAX_NOTES_LENGTH = 2000
+MAX_WORKOUT_MINUTES = 1440  # a day; the same ceiling the daily workout_minutes metric has
+_BIDI_CONTROLS = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def validate_text_field(
+    value: str | None, name: str, *, max_length: int = MAX_TEXT_LENGTH, allow_newlines: bool = False
+) -> None:
+    """Raise ValueError if free text a client supplies (a source, unit, activity type, notes) is longer than
+    max_length or holds control characters. It is stored and later returned to a model verbatim, so it must not be
+    able to carry terminal escapes, NUL bytes, bidirectional overrides or megabytes of text. None is accepted.
+    Newlines and tabs are allowed only with allow_newlines (notes)."""
+    if value is None:
+        return
+    if len(value) > max_length:
+        raise ValueError(f"{name} is longer than {max_length} characters")
+    for ch in value:
+        if ch in _BIDI_CONTROLS or (unicodedata.category(ch) == "Cc" and not (allow_newlines and ch in "\n\t")):
+            raise ValueError(f"{name} contains a control character (U+{ord(ch):04X})")
+
+
+def validate_start_time(value: str | None) -> None:
+    """Raise ValueError unless a workout start_time is HH:MM, HH:MM:SS or an ISO 8601 timestamp (None is fine)."""
+    if value is None:
+        return
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            datetime.strptime(value, fmt)
+            return
+        except ValueError:
+            continue
+    try:
+        datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"start_time must be HH:MM or an ISO 8601 timestamp, got {value!r}") from exc
 
 
 def parse_date(value: str, field_name: str) -> date:
