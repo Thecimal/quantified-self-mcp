@@ -1,4 +1,17 @@
-# Changelog
+## [Unreleased]
+
+## [0.10.0] - 2026-12-12
+
+### Security
+- Hardened private-metric metadata handling.
+- Improved import rollback and concurrent-import safety.
+- Strengthened backup and restore protections.
+- Prevented export symlink attacks and added ZIP-bomb protections.
+- Sanitized error messages and added input limits to write tools.
+
+### Documentation
+- Added threat model and data-flow documentation.
+- Added incident response and security-readiness documentation.# Changelog
 
 All notable changes to this project are documented here.
 
