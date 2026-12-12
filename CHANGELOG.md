@@ -1,17 +1,4 @@
-## [Unreleased]
-
-## [0.10.0] - 2026-12-12
-
-### Security
-- Hardened private-metric metadata handling.
-- Improved import rollback and concurrent-import safety.
-- Strengthened backup and restore protections.
-- Prevented export symlink attacks and added ZIP-bomb protections.
-- Sanitized error messages and added input limits to write tools.
-
-### Documentation
-- Added threat model and data-flow documentation.
-- Added incident response and security-readiness documentation.# Changelog
+# Changelog
 
 All notable changes to this project are documented here.
 
@@ -19,6 +6,8 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions correspond to the [PyPI release history](https://pypi.org/project/quantified-self-mcp/#history).
 
 ## [Unreleased]
+
+## [0.10.0] - 2026-12-12
 
 ### Security
 
@@ -41,7 +30,7 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 - **Fitbit Takeout importer (`--source fitbit`, #83)** — added `adapt_fitbit` supporting `.zip`, extracted directories, JSON (`steps-*.json`, `sleep-*.json`, `resting_heart_rate-*.json`, `heart_rate-*.json`, `weight-*.json`, `exercise-*.json`), and CSV HRV/RHR summaries routed through `ingest.normalize_batch` with `source="Fitbit"` provenance (`tests/test_fitbit_adapter.py`).
 - **Garmin Connect GDPR / CSV importer (`--source garmin`, #76)** — added `adapt_garmin` supporting `.zip`, `DI_CONNECT/` directories, `UDSFile_*.json`, `*_sleepData.json`, `*summarizedActivities.json`, biometric weight/HRV JSON, and `Activities.csv`, routed through `ingest.normalize_batch` with `source="Garmin"` / `deviceName` provenance (`tests/test_garmin_adapter.py`).
 - **Health Auto Export JSON importer (`--source health-auto-export`, #78)** — added `adapt_health_auto_export` supporting `{"data": {"metrics": [...], "workouts": [...]}}` exports with unit conversions (`lb`, `L`, `fl_oz_us`), per-sample `source` & UTC offset preservation, and `apple_exercise_time` vs. `workouts` deduplication (`tests/test_health_auto_export_adapter.py`).
-- **HealthSave CSV/JSON importer (`--source healthsave`)** — added `adapt_healthsave` for the long-format CSV and JSON files exported by the iOS HealthSave app, keeping only the deduplicated day total for steps, water and exercise time, preferring workouts over `apple_exercise_time`, and preserving per-row source and UTC offset (`tests/test_healthsave_adapter.py`, `sample_data/healthsave_sample.csv`). `KNOWN_STATISTICS` registers `healthsave` HRV as `sdnn`.
+- **HealthSave CSV/JSON importer (`--source healthsave`)** — added `adapt_healthsave` for the long-format CSV and JSON files exported by the iOS HealthSave app (#92, thanks @umutkeltek), keeping only the deduplicated day total for steps, water and exercise time, preferring workouts over `apple_exercise_time`, and preserving per-row source and UTC offset (`tests/test_healthsave_adapter.py`, `sample_data/healthsave_sample.csv`). `KNOWN_STATISTICS` registers `healthsave` HRV as `sdnn`.
 - **HRV statistic registry updates (`source_coverage.py`)** — registered `fitbit` (`rmssd`), `garmin` (`rmssd`), and `health-auto-export` (`sdnn`) in `KNOWN_STATISTICS`.
 - **Docs & README polish** — highlighted `--demo` and 100% local inference (`LM Studio` / `Ollama`) at the top of `README.md`, added `docs/assets/demo.svg`, and added `docs/apple-health-auto-sync.md`.
 
