@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import lru_cache
@@ -80,6 +80,22 @@ def _days(start: date, n: int) -> list[date]:
     return [start + timedelta(days=i) for i in range(n)]
 
 
+# Other metrics' (day, value) points, against which a metric's missing days are tested.
+Covariates = Mapping[str, Sequence[tuple[date, float]]]
+
+
+def _missingness(
+    metric: str,
+    values: Sequence[float | None],
+    start: date,
+    end: date,
+    covariates: Covariates | None,
+    thresholds: dict[str, Any],
+) -> DimensionResult:
+    aligned = {name: align(pts, start, end) for name, pts in (covariates or {}).items() if name != metric}
+    return evaluate_missingness(values, aligned, thresholds)
+
+
 def _not_assessed(dim: Dimension) -> DimensionResult:
     return DimensionResult(dimension=dim, status=Status.NOT_ASSESSED, reason_codes=[NOT_IMPLEMENTED])
 
@@ -116,6 +132,7 @@ def assess_trend(
     end: date,
     effect: dict[str, Any] | None = None,
     provenance: SourceSummary | None = None,
+    covariates: Covariates | None = None,
 ) -> Assessment:
     t = _thresholds(_registry()["trend"])
     values = align(points, start, end)
@@ -126,7 +143,7 @@ def assess_trend(
         {
             Dimension.SAMPLE: evaluate_trend(_days(start, len(values)), values, t),
             Dimension.TEMPORAL: evaluate_temporal(values, start, t),
-            Dimension.MISSINGNESS: evaluate_missingness(values, thresholds=t),
+            Dimension.MISSINGNESS: _missingness(metric, values, start, end, covariates, t),
             Dimension.PROVENANCE: evaluate_provenance({"window": provenance}),
         },
     )
@@ -141,6 +158,7 @@ def assess_window_comparison(
     effect: dict[str, Any] | None = None,
     provenance_a: SourceSummary | None = None,
     provenance_b: SourceSummary | None = None,
+    covariates: Covariates | None = None,
 ) -> Assessment:
     """Period A is the later/"current" window, period B the baseline it is measured against."""
     t = _thresholds(_registry()["window_comparison"])
@@ -157,7 +175,10 @@ def assess_window_comparison(
             ),
             Dimension.MISSINGNESS: _worst(
                 Dimension.MISSINGNESS,
-                {"period_a": evaluate_missingness(a, thresholds=t), "period_b": evaluate_missingness(b, thresholds=t)},
+                {
+                    "period_a": _missingness(metric, a, *range_a, covariates, t),
+                    "period_b": _missingness(metric, b, *range_b, covariates, t),
+                },
             ),
             Dimension.PROVENANCE: evaluate_provenance(
                 {"period_a": provenance_a, "period_b": provenance_b}, same_metric=True
@@ -202,6 +223,7 @@ def assess_correlation(
     effect: dict[str, Any] | None = None,
     provenance_a: SourceSummary | None = None,
     provenance_b: SourceSummary | None = None,
+    covariates: Covariates | None = None,
 ) -> Assessment:
     """Judged on complete pairs, not per series. b is shifted so a[day] pairs with b[day + lag_days].
 
@@ -225,7 +247,17 @@ def assess_correlation(
             Dimension.TEMPORAL: evaluate_temporal(paired, start, t),
             Dimension.MISSINGNESS: _worst(
                 Dimension.MISSINGNESS,
-                {"metric_a": evaluate_missingness(x, thresholds=t), "metric_b": evaluate_missingness(y, thresholds=t)},
+                {
+                    "metric_a": _missingness(metric_a, x, start, end, covariates, t),
+                    "metric_b": _missingness(
+                        metric_b,
+                        y,
+                        start + timedelta(days=lag_days),
+                        end + timedelta(days=lag_days),
+                        covariates,
+                        t,
+                    ),
+                },
             ),
             Dimension.PROVENANCE: evaluate_provenance({"metric_a": provenance_a, "metric_b": provenance_b}),
         },
@@ -262,6 +294,7 @@ def assess_baseline(
     end: date,
     effect: dict[str, Any] | None = None,
     provenance: SourceSummary | None = None,
+    covariates: Covariates | None = None,
 ) -> Assessment:
     """A "what's normal" claim over the window: sample adequacy, temporal spread and missingness."""
     t = _thresholds(_registry()["baseline"])
@@ -273,7 +306,7 @@ def assess_baseline(
         {
             Dimension.SAMPLE: evaluate_baseline(values, t),
             Dimension.TEMPORAL: evaluate_temporal(values, start, t),
-            Dimension.MISSINGNESS: evaluate_missingness(values, thresholds=t),
+            Dimension.MISSINGNESS: _missingness(metric, values, start, end, covariates, t),
             Dimension.PROVENANCE: evaluate_provenance({"window": provenance}),
         },
     )

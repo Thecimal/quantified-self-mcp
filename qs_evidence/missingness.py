@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import random
 import statistics
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .models import Dimension, DimensionResult, Status
@@ -32,7 +32,7 @@ def _runs_z(missing: Sequence[bool]) -> float | None:
     return (runs - mu) / math.sqrt(var) if var > 0 else None
 
 
-def _assess_mnar(missing: Sequence[bool], cov: Sequence[float | None], t) -> dict[str, Any]:
+def _assess_mnar(missing: Sequence[bool], cov: Sequence[float | None], t, alpha: float) -> dict[str, Any]:
     a = [c for m, c in zip(missing, cov, strict=False) if m and c is not None]
     b = [c for m, c in zip(missing, cov, strict=False) if not m and c is not None]
     k = t["mnar_min_group_n"]
@@ -41,37 +41,56 @@ def _assess_mnar(missing: Sequence[bool], cov: Sequence[float | None], t) -> dic
     sd = math.sqrt(
         ((len(a) - 1) * statistics.variance(a) + (len(b) - 1) * statistics.variance(b)) / (len(a) + len(b) - 2)
     )
-    obs = statistics.mean(a) - statistics.mean(b)
-    d = obs / sd if sd > 0 else 0.0
+    obs = statistics.fmean(a) - statistics.fmean(b)
+    # No spread inside either group but different means is perfect separation, the strongest association there is.
+    d = obs / sd if sd > 0 else (math.copysign(math.inf, obs) if obs else 0.0)
+    std_diff = round(d, 2) if math.isfinite(d) else None
+    if abs(d) < t["mnar_min_effect_d"]:  # cannot be flagged whatever p is, so skip the permutations
+        return {"state": "no_association_found", "std_diff": std_diff}
     rng, pool, na, hits = random.Random(0), a + b, len(a), 0
     for _ in range(t["mnar_permutations"]):
         rng.shuffle(pool)
-        if abs(statistics.mean(pool[:na]) - statistics.mean(pool[na:])) >= abs(obs):
+        if abs(statistics.fmean(pool[:na]) - statistics.fmean(pool[na:])) >= abs(obs):
             hits += 1
     p = (hits + 1) / (t["mnar_permutations"] + 1)
-    found = abs(d) >= t["mnar_min_effect_d"] and p < t["mnar_alpha"]
     return {
-        "state": "association_detected" if found else "no_association_found",
-        "std_diff": round(d, 2),
+        "state": "association_detected" if p < alpha else "no_association_found",
+        "std_diff": std_diff,
         "p_perm": round(p, 4),
     }
 
 
 def evaluate_missingness(
     values: Sequence[float | None],
-    covariate: Sequence[float | None] | None = None,
-    covariate_name: str = "covariate",
+    covariates: Mapping[str, Sequence[float | None]] | None = None,
     thresholds: dict[str, Any] | None = None,
 ) -> DimensionResult:
+    """`covariates` are other series, daily-aligned with `values`, that missing days are tested against.
+
+    Finding no association does not show that data is missing at random: only the series passed in are tested.
+    """
     t = {**DEFAULTS, **(thresholds or {})}
     missing = [v is None for v in values]
     coverage = 1 - sum(missing) / len(missing)
     z = _runs_z(missing)
-    mnar = (
-        _assess_mnar(missing, covariate, t)
-        if covariate is not None
-        else {"state": "not_assessed", "reason": "no_covariate_provided"}
-    )
+
+    # Bonferroni over the covariates that can actually be tested, so adding metrics does not add false alarms.
+    k = t["mnar_min_group_n"]
+    testable = {}
+    for name, cov in sorted((covariates or {}).items()):
+        seen = [m for m, c in zip(missing, cov, strict=False) if c is not None]  # missing flag where cov is known
+        if min(sum(seen), len(seen) - sum(seen)) >= k:
+            testable[name] = cov
+    results = {n: _assess_mnar(missing, c, t, t["mnar_alpha"] / len(testable)) for n, c in testable.items()}
+    associated = {n: r for n, r in results.items() if r["state"] == "association_detected"}
+    mnar: dict[str, Any]
+    if associated:
+        mnar = {"state": "association_detected", "tested": list(results), "associated": associated}
+    elif results:
+        mnar = {"state": "no_association_found", "tested": list(results)}
+    else:
+        reason = "too_few_covariate_values" if covariates else "no_covariate_provided"
+        mnar = {"state": "not_assessed", "reason": reason}
 
     reasons: list[str] = []
     status = Status.ADEQUATE
@@ -81,8 +100,8 @@ def evaluate_missingness(
     if z is not None and z < t["runs_z_threshold"]:
         reasons.append("clustered_missing")
         status = Status.WEAK  # temporal issue, NOT mnar
-    if mnar["state"] == "association_detected":
-        reasons.append(f"missing_correlates_with_{covariate_name}")
+    if associated:
+        reasons += [f"missing_correlates_with_{name}" for name in associated]
         status = Status.CONCERN
 
     return DimensionResult(
