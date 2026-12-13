@@ -58,7 +58,7 @@ def test_random_missingness_not_clustered():
 
 def test_clustered_missing_is_not_mnar():
     v = series(range(20, 34))  # one contiguous block, 77% coverage
-    m = evaluate_missingness(v, covariate=[7.0] * N, covariate_name="sleep")
+    m = evaluate_missingness(v, covariates={"sleep": [7.0] * N})
     assert "clustered_missing" in m.reason_codes
     assert m.details["mnar"]["state"] != "association_detected"
 
@@ -67,7 +67,7 @@ def test_mnar_association_detected():
     rng = random.Random(1)
     miss = set(rng.sample(range(N), 14))
     sleep = [5.0 + rng.random() if i in miss else 7.5 + rng.random() for i in range(N)]
-    m = evaluate_missingness(series(miss), covariate=sleep, covariate_name="low_sleep")
+    m = evaluate_missingness(series(miss), covariates={"low_sleep": sleep})
     assert m.details["mnar"]["state"] == "association_detected"
     assert m.status == S.CONCERN and "missing_correlates_with_low_sleep" in m.reason_codes
 
@@ -76,7 +76,7 @@ def test_mnar_no_association_and_not_assessed_states():
     rng = random.Random(2)
     miss = set(rng.sample(range(N), 14))
     sleep = [7.0 + rng.random() for _ in range(N)]
-    assert evaluate_missingness(series(miss), sleep).details["mnar"]["state"] == "no_association_found"
+    assert evaluate_missingness(series(miss), {"sleep": sleep}).details["mnar"]["state"] == "no_association_found"
     assert evaluate_missingness(series(miss)).details["mnar"]["state"] == "not_assessed"
 
 

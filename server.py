@@ -372,6 +372,13 @@ def _fetch_metric_series(metric: str, start: date_type, end: date_type) -> list[
     return _fetch_metrics_series([metric], start, end)[metric]
 
 
+def _fetch_covariates(start: date_type, end: date_type) -> dict[str, list[Point]]:
+    """Every non-private metric's series, for testing whether a metric's missing days go with another metric's
+    values (see qs_evidence.missingness). Private metrics are never read: a claim naming or reacting to one
+    would leak its shape."""
+    return _fetch_metrics_series([m for m in METRIC_COLUMNS if m not in PRIVATE_FIELDS], start, end)
+
+
 def _baseline_stats(series: list[Point]) -> BaselineStats:
     return BaselineStats.model_validate(compute_baseline(series))
 
@@ -679,7 +686,15 @@ def get_baseline(metric: str, start_date: str | None = None, end_date: str | Non
     stats = _baseline_stats(series)
     evidence = Evidence(**build_evidence(series, start, end))
     (provenance,) = _provenance_for([(metric, start, end)])
-    assessment = assess_baseline(metric, series, start, end, effect=stats.model_dump(), provenance=provenance)
+    assessment = assess_baseline(
+        metric,
+        series,
+        start,
+        end,
+        effect=stats.model_dump(),
+        provenance=provenance,
+        covariates=_fetch_covariates(start, end),
+    )
     return GetBaselineResult(
         metric=metric,
         range=DateRange(start_date=start.isoformat(), end_date=end.isoformat()),
@@ -816,7 +831,15 @@ def calculate_metric_trend(
     series = _fetch_metric_series(metric, start, end)
     trend = _trend_stats(series)
     (provenance,) = _provenance_for([(metric, start, end)])
-    assessment = assess_trend(metric, series, start, end, effect=trend.model_dump(), provenance=provenance)
+    assessment = assess_trend(
+        metric,
+        series,
+        start,
+        end,
+        effect=trend.model_dump(),
+        provenance=provenance,
+        covariates=_fetch_covariates(start, end),
+    )
     evidence = Evidence(**build_evidence(series, start, end))
     return CalculateTrendResult(
         metric=metric,
@@ -890,6 +913,13 @@ def compare_metric_periods(
         effect={"delta": result["delta"], "pct_change": result["pct_change"]},
         provenance_a=provenance_a,
         provenance_b=provenance_b,
+        # Fetched per period and joined: each period is then cut out again by its own date range.
+        covariates={
+            m: points + other
+            for (m, points), other in zip(
+                _fetch_covariates(start_a, end_a).items(), _fetch_covariates(start_b, end_b).values(), strict=True
+            )
+        },
     )
     claim = _claim_evidence_comparative(
         assessment,
@@ -999,6 +1029,7 @@ def find_metric_correlation(
         effect={"r": result["r"], "n": result["n"], "lag_days": lag_days},
         provenance_a=provenance_a,
         provenance_b=provenance_b,
+        covariates=_fetch_covariates(start, end),
     )
     evidence_a = Evidence(**build_evidence(series_a, start, end))
     evidence_b = Evidence(**build_evidence(series_b, start, end))
@@ -1113,6 +1144,7 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
                 effect={"delta": comparison["delta"], "pct_change": comparison["pct_change"]},
                 provenance_a=recent_provenance[metric],
                 provenance_b=baseline_provenance[metric],
+                covariates=window_series,
             )
             changes.append(
                 ChangeNote(
@@ -1159,7 +1191,13 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
         trend = calculate_trend(recent_series)
         if trend["direction"] not in ("flat", "insufficient_data") and (trend["r_squared"] or 0) >= 0.3:
             trend_claim = assess_trend(
-                metric, recent_series, recent_start, end, effect=dict(trend), provenance=recent_provenance[metric]
+                metric,
+                recent_series,
+                recent_start,
+                end,
+                effect=dict(trend),
+                provenance=recent_provenance[metric],
+                covariates=window_series,
             )
             changes.append(
                 ChangeNote(
@@ -1254,6 +1292,7 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
         [(metric, baseline_start, target_day), (metric, trend_start, target_day)]
     )
 
+    covariates = _fetch_covariates(baseline_start, target_day)
     correlated: list[CorrelationResult] = []
     # Paired with `correlated` positionally (before the top-5 truncation below) so the composite
     # decision below can be built from exactly the correlations actually surfaced to the caller.
@@ -1275,6 +1314,7 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
                 effect={"r": result["r"], "n": result["n"], "lag_days": 0},
                 provenance_a=baseline_provenance,
                 provenance_b=other_provenance,
+                covariates=covariates,
             )
             correlated.append(
                 CorrelationResult(
@@ -1363,12 +1403,24 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
         provenance=baseline_provenance,
     )
     trend_assessment = assess_trend(
-        metric, trend_series, trend_start, target_day, effect=dict(trend), provenance=trend_provenance
+        metric,
+        trend_series,
+        trend_start,
+        target_day,
+        effect=dict(trend),
+        provenance=trend_provenance,
+        covariates=covariates,
     )
     # The response reports baseline statistics (baseline, narrative_facts), so the baseline is a component of
     # the composite: its coverage/temporal limits must reach overall_decision like every other included claim.
     baseline_assessment = assess_baseline(
-        metric, series, baseline_start, target_day, effect=dict(stats), provenance=baseline_provenance
+        metric,
+        series,
+        baseline_start,
+        target_day,
+        effect=dict(stats),
+        provenance=baseline_provenance,
+        covariates=covariates,
     )
     overall_decision = combine_decisions(
         [
