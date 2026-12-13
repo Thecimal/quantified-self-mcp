@@ -9,6 +9,9 @@ import copy
 import dataclasses
 import inspect
 import socket
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -151,12 +154,15 @@ def test_insufficient_claim_tier_is_unreachable_by_jev_confidence():
 
 
 def test_jev_package_has_no_http_client_dependency():
-    assert not hasattr(__import__("integrations.jev", fromlist=["adapter"]).adapter, "client")
-    import sys
-
-    # The P0 patch must not have pulled in an HTTP library as a side effect of import.
-    assert "httpx" not in sys.modules
-    assert "requests" not in sys.modules
+    # A fresh interpreter: sys.modules in the test process also holds whatever earlier tests loaded (FastMCP's
+    # schema handling imports `requests` when it happens to be installed).
+    code = """
+import sys
+from integrations.jev import adapter
+assert not hasattr(adapter, "client")
+assert not {"httpx", "requests"} & set(sys.modules)
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).resolve().parent.parent, check=True)
 
 
 def test_build_anomaly_question_input_opens_no_sockets(monkeypatch):
