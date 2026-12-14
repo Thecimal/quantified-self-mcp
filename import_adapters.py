@@ -1216,7 +1216,8 @@ def _whoop_need(mapping: Any, key: str, what: str) -> Any:
 
 
 def _whoop_local(raw: Any, offset: Any, what: str) -> datetime:
-    """A WHOOP UTC timestamp ("2022-04-24T02:25:44.774Z") plus the record's timezone_offset ("-05:00"), as
+    """A WHOOP UTC timestamp ("2022-04-24T02:25:44.774Z") plus the record's timezone_offset ("-05:00", or
+    "Z" for UTC), as
     the naive local wall-clock time the user's device showed. Naive because the projection buckets days with
     SQLite date(timestamp), which would shift an evening reading to the next day if an offset were kept."""
     if not isinstance(raw, str):
@@ -1227,15 +1228,17 @@ def _whoop_local(raw: Any, offset: Any, what: str) -> datetime:
         raise RowError(f"{what} has unparseable timestamp {raw!r}") from exc
     if when.tzinfo is None:
         raise RowError(f"{what} timestamp {raw!r} does not say it is UTC")
+    if offset == "Z":  # documented by WHOOP alongside "+hh:mm" and "-hh:mm"
+        offset = "+00:00"
     if not isinstance(offset, str) or not _WHOOP_OFFSET.match(offset):
-        raise RowError(f"{what} has timezone_offset {offset!r}, expected a value like '-05:00'")
+        raise RowError(f"{what} has timezone_offset {offset!r}, expected a value like '-05:00' or 'Z'")
     shift = timedelta(hours=int(offset[1:3]), minutes=int(offset[4:6]))
     local = when.astimezone(timezone.utc) + (-shift if offset[0] == "-" else shift)
     return local.replace(tzinfo=None)
 
 
 def _whoop_tz(offset: str) -> str:
-    return "UTC" if offset in ("+00:00", "-00:00") else offset
+    return "UTC" if offset in ("Z", "+00:00", "-00:00") else offset
 
 
 def _whoop_record_id(kind: str, raw_id: Any, metric: str | None = None) -> str | None:
