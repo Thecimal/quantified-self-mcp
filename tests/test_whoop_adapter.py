@@ -330,3 +330,60 @@ def test_an_overlapping_reexport_with_a_correction_updates_in_place_without_dupl
         assert conn.execute("SELECT COUNT(*) FROM measurements").fetchone()[0] == 12
     finally:
         conn.close()
+
+
+# ---- "Z" as timezone_offset ---------------------------------------------------------------------------
+# Synthetic fixtures. WHOOP's v2 data model documents timezone_offset as "+hh:mm", "-hh:mm" or "Z":
+# https://developer.whoop.com/docs/developing/user-data/sleep/ (and .../workout/)
+
+
+def _night(offset, i="s1", start="2026-03-01T23:00:00.000Z", end="2026-03-02T07:00:00.000Z"):
+    return [
+        _sleep(i, start, end, offset=offset),
+        _recovery(1, i),
+        _workout("w1", "2026-03-02T17:00:00.000Z", "2026-03-02T17:45:00.000Z", offset=offset),
+    ]
+
+
+def test_z_offset_imports_the_same_as_a_zero_offset_and_keeps_provenance(tmp_path):
+    z = adapt_whoop(_write(tmp_path, {"records": _night("Z")}, "z.json"))
+    zero = adapt_whoop(_write(tmp_path, {"records": _night("+00:00")}, "zero.json"))
+    assert z.skipped == 0
+    assert z.rows == zero.rows
+    assert z.canonical_records == zero.canonical_records
+    assert len(z.canonical_records) == 4
+    assert {c.timezone for c in z.canonical_records} == {"UTC"}
+    assert {c.source for c in z.canonical_records} == {"WHOOP"}
+    assert "WHOOP/sleep:s1" in {c.source_record_id for c in z.canonical_records}
+
+
+@pytest.mark.parametrize(
+    "end, day",
+    [("2026-03-01T23:59:59.000Z", "2026-03-01"), ("2026-03-02T00:00:00.000Z", "2026-03-02")],
+)
+def test_z_offset_buckets_the_day_in_utc_around_midnight(tmp_path, end, day):
+    record = _sleep("s1", "2026-03-01T16:00:00.000Z", end, offset="Z")
+    result = adapt_whoop(_write(tmp_path, [record]))
+    assert [row["date"] for row in result.rows] == [day]
+
+
+def test_the_same_record_written_with_z_and_with_a_zero_offset_counts_once(tmp_path):
+    result = adapt_whoop(_write(tmp_path, _night("Z") + _night("+00:00")))
+    assert result.skipped == 0
+    assert len(result.canonical_records) == 4
+
+
+@pytest.mark.parametrize("offset", ["z", "", "UTC", "+00", "+0000", "Z ", None, 0])
+def test_other_offsets_are_still_rejected_one_record_at_a_time(tmp_path, capsys, offset):
+    good = _sleep("good", "2026-03-04T23:00:00.000Z", "2026-03-05T07:00:00.000Z", offset="Z")
+    result = adapt_whoop(_write(tmp_path, _night(offset) + [good]))
+    assert result.skipped == 3  # the sleep, its recovery and the workout
+    assert [c.source_record_id for c in result.canonical_records] == ["WHOOP/sleep:good"]
+    assert "timezone_offset" in capsys.readouterr().err
+
+
+def test_a_null_value_in_a_z_offset_batch_is_skipped_not_filled_in(tmp_path):
+    bad = _sleep("bad", "2026-03-02T23:00:00.000Z", "2026-03-03T07:00:00.000Z", offset="Z", light=None)
+    result = adapt_whoop(_write(tmp_path, _night("Z") + [bad]))
+    assert result.skipped == 1
+    assert [row["date"] for row in result.rows] == ["2026-03-02"]

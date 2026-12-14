@@ -9,6 +9,7 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ### Fixed
 
+- **WHOOP records with `timezone_offset: "Z"` are imported** — WHOOP's v2 API documents `Z` as a valid offset, but `--source whoop` accepted only `+hh:mm` / `-hh:mm`. It skipped every such sleep and workout, and then each recovery that depended on a skipped sleep. `Z` is now read as UTC. Re-import the same file to recover skipped records.
 - **Selectively missing data now limits claims** — the existing missing-not-at-random test was never given anything to compare against, so a metric logged mostly on good days could be reported as `supported`. Baseline, trend, period comparison and correlation claims now test missing days against the other non-private metrics (Bonferroni-corrected) and add `missing_correlates_with_<metric>` to `must_state`. Finding no association does not prove the data is missing at random.
 
 ## [0.10.1] - 2026-12-12
