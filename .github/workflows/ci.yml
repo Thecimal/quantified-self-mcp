@@ -9,10 +9,17 @@ on:
 
 jobs:
   test-matrix:
+    name: test-matrix (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
+      # One failing Python version must never hide or cancel the others.
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+        # Keep in sync with requires-python and the Python classifiers in pyproject.toml
+        # (tests/test_python_compat_contract.py enforces this). Every version below runs
+        # every step; none is excluded or allowed to fail.
+        # Note: Python 3.10 resolves fastmcp 4.1.x because fastmcp 4.2+ requires Python >=3.11.
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v4
@@ -34,16 +41,7 @@ jobs:
       - name: Run test suite with coverage
         run: pytest --cov=. --cov-report=xml tests/ qs_evidence/tests -v
 
-      - name: Check server.py syntax
-        run: python -m py_compile server.py && echo "server.py OK"
-
-      - name: Check init_db.py syntax
-        run: python -m py_compile init_db.py && echo "init_db.py OK"
-
-      - name: Check import_adapters.py syntax
-        run: python -m py_compile import_adapters.py && echo "import_adapters.py OK"
-
-      - name: Test database initialization
+      - name: Test database initialization from the checkout
         run: |
           python init_db.py sample_data/health_sample.csv
           python -c "
@@ -51,38 +49,17 @@ jobs:
           conn = sqlite3.connect('data/health.db')
           count = conn.execute('SELECT COUNT(*) FROM daily_metrics').fetchone()[0]
           assert count > 0, 'No rows loaded'
-          print(f'health.db OK — {count} rows')
+          print(f'health.db OK - {count} rows')
           "
 
-      - name: Test server imports cleanly
-        run: python -c "import server; print('server imports OK')"
+      - name: Build wheel
+        run: python -m build --wheel
 
-      - name: Build package
-        run: |
-          pip install build
-          python -m build
-
-      - name: Verify wheel contains all required modules
-        run: |
-          pip install --force-reinstall dist/*.whl
-          (cd /tmp && python -c "import server, init_db, doctor, logic, tools.health, db.invariant; print('isolated wheel import OK')")
-          python - <<'PY'
-          import glob, zipfile
-          names = set(zipfile.ZipFile(glob.glob('dist/*.whl')[0]).namelist())
-          required = {
-              'server.py', 'init_db.py', 'logic.py', 'metric_registry.py', 'analytics.py', 'evidence.py',
-              'import_adapters.py', 'data_health.py', 'doctor.py', 'errors.py', 'ingest.py', 'privacy.py',
-              'schemas.py', 'source_coverage.py',
-              'tools/__init__.py', 'tools/health.py', 'tools/measurements.py', 'tools/status.py', 'tools/workouts.py',
-              'db/__init__.py', 'db/schema.sql', 'db/invariant.py', 'db/aggregation.py', 'db/backup.py',
-              'qs_evidence/__init__.py', 'qs_evidence/models.py', 'qs_evidence/registry.py',
-              'qs_evidence/registry.yaml', 'qs_evidence/resolver.py', 'qs_evidence/sample.py',
-              'integrations/jev/__init__.py', 'integrations/jev/adapter.py', 'integrations/jev/schemas.py',
-          }
-          assert not required - names, sorted(required - names)
-          assert not [n for n in names if n.startswith('qs_evidence/tests')], 'tests leaked into wheel'
-          print('wheel file list OK')
-          PY
+      - name: Verify wheel in a clean venv outside the repository
+        # Installs the built wheel into a fresh venv, runs from a temp directory with
+        # `python -I`, then checks imports/resources, CLI --help/--version, database
+        # initialization and a real JSON-RPC initialize handshake against the installed server.
+        run: python scripts/verify_wheel_install.py dist/*.whl sample_data/health_sample.csv
 
   test:
     name: test
