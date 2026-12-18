@@ -2,7 +2,7 @@ name: Import report
 description: Tell us how an import of your own export went, without sharing your health data
 title: "[Import report]: "
 labels:
-  - import-report
+  - adapter-validation
 body:
   - type: markdown
     attributes:
