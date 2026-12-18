@@ -57,10 +57,11 @@ from contextlib import contextmanager
 from datetime import date as date_type
 from datetime import timedelta
 from pathlib import Path
+from typing import NoReturn
 
 from fastmcp import FastMCP
 from fastmcp import settings as fastmcp_settings
-from fastmcp.exceptions import ResourceError
+from fastmcp.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
 __version__ = "0.10.1"
@@ -77,6 +78,7 @@ from data_health import DEFAULT_STALE_AFTER_DAYS, compose_data_health, merge_dat
 from errors import (
     ERR_DATABASE_ERROR,
     ERR_DATABASE_LOCKED,
+    ERR_INCOMPATIBLE_STATISTICS,
     ERR_INVALID_DATE,
     ERR_INVALID_FIELD,
     ERR_INVALID_RANGE,
@@ -87,9 +89,11 @@ from evidence import build_evidence
 from logic import (
     MAX_RANGE_DAYS,
     METRIC_BOUNDS,
+    STATISTIC_METRICS,
     compute_data_status,
     connect_writable,
     count_source_conflicts,
+    daily_hrv_algorithms,
     daily_metrics_wide,
     db_error_types,
     default_data_dir,
@@ -99,6 +103,7 @@ from logic import (
     query_workout_sessions,
     resolve_range,
     row_class,
+    statistic_compatibility,
 )
 from logic import (
     readonly_connection as _logic_readonly_connection,
@@ -142,6 +147,7 @@ from schemas import (
     HealthDataSummary,  # noqa: F401 -- unused here, but tests/test_metric_registry.py reaches it via server.HealthDataSummary
     MetricDefinition,
     MetricSeriesPoint,
+    StatisticCompatibility,
     TrendStats,
     WorkoutSessionRow,
 )
@@ -300,10 +306,50 @@ def _readonly_connection(db_path: Path) -> Iterator[sqlite3.Connection]:
         yield conn
 
 
-def _fetch_metrics_series(metrics: list[str], start: date_type, end: date_type) -> dict[str, list[Point]]:
+class IncompatibleStatisticsError(ToolError):
+    """[incompatible_statistics]: the values of a metric in the requested window are not all the same statistic
+    (hrv_ms holding SDNN and RMSSD, or an unknown algorithm alongside another), so no combined result exists.
+    Carries the compatibility report, so a caller scanning many metrics can leave this one out and say why."""
+
+    def __init__(self, compatibility: StatisticCompatibility):
+        self.compatibility = compatibility
+        parts = []
+        for g in compatibility.groups:
+            where = g.source or "(unattributed)"
+            if g.importer:
+                where += f" via {g.importer}"
+            if g.source_field:
+                where += f", field {g.source_field}"
+            parts.append(f"{g.hrv_algorithm} from {where} ({g.days} day(s), {g.first_date} to {g.last_date})")
+        super().__init__(
+            f"[{ERR_INCOMPATIBLE_STATISTICS}] {compatibility.metric} in this range mixes measurement algorithms "
+            f"that are not the same statistic: {'; '.join(parts)}. SDNN and RMSSD are different statistics with "
+            "no reliable conversion between them, and a value of unknown algorithm cannot be combined with either, "
+            "or with unknown values of another source or field. Nothing was computed. Choose a range holding one "
+            "algorithm, or see each source's values with get_metric_history or read_measurements."
+        )
+
+
+def _raise_db_error(exc: Exception) -> NoReturn:
+    logger.error("Database error reading %s: %s", HEALTH_DB_PATH, exc)
+    if _is_locked_error(exc):
+        raise _tool_error(
+            ERR_DATABASE_LOCKED,
+            "Could not read the health database — it is locked by another process. Try again in a moment.",
+        ) from exc
+    raise _tool_error(
+        ERR_DATABASE_ERROR,
+        "Could not read the health database — it may be missing or corrupt. Try again, or re-run init_db.py.",
+    ) from exc
+
+
+def _fetch_metrics_series(
+    metrics: list[str], start: date_type, end: date_type, incompatible: str = "raise"
+) -> dict[str, list[Point]]:
     """Read each metric's (date, value) series from daily_metrics over one
     connection and one query, skipping the days where that metric is null.
-    Returns {metric: series}.
+    Returns {metric: series}. `incompatible` is what happens to a metric whose
+    values in the window are not all one statistic (see _read_metrics_series).
 
     _fetch_metric_series is this for a single metric. A tool that needs many
     series (get_recent_changes reads every metric) should call this once:
@@ -318,9 +364,10 @@ def _fetch_metrics_series(metrics: list[str], start: date_type, end: date_type) 
     flag computed from a private metric would leak its *shape* to the
     calling model even if the raw values were nulled out afterward, so
     "private" has to mean "never fed into analytics," not just "never
-    printed raw."
+    printed raw." And a third: a series mixing measurement algorithms
+    (hrv_ms as SDNN and RMSSD) never reaches a calculation.
     """
-    return _read_metrics_series(metrics, start, end, [])[0]
+    return _read_metrics_series(metrics, start, end, [], incompatible=incompatible)[0]
 
 
 def _read_metrics_series(
@@ -328,11 +375,18 @@ def _read_metrics_series(
     start: date_type,
     end: date_type,
     source_windows: Sequence[tuple[str, date_type, date_type]],
-) -> tuple[dict[str, list[Point]], list[SourceSummary]]:
+    incompatible: str = "raise",
+) -> tuple[dict[str, list[Point]], list[SourceSummary], dict[str, StatisticCompatibility]]:
     """_fetch_metrics_series (same guardrails, same errors), plus the source summary of each
     (metric, start, end) window in `source_windows`, read on the same connection so a caller that needs both
     (get_recent_changes) pays for one database setup, not two. Every window's metric must be one of `metrics`,
-    so the privacy guardrail has already refused a private metric before any of its sources are read."""
+    so the privacy guardrail has already refused a private metric before any of its sources are read.
+
+    Also returns the statistic compatibility (logic.statistic_compatibility) of every requested metric that has
+    algorithm semantics (hrv_ms) over [start, end]. A metric whose observations there are not one statistic is
+    handled per `incompatible`: "raise" (the default) raises IncompatibleStatisticsError before any value is
+    returned, "drop" leaves it out of the series (a caller reports it from the compatibility dict), and "allow"
+    returns it as stored, for a caller that only lists values and labels each one."""
     for metric in metrics:
         if metric not in METRIC_COLUMNS:
             raise _tool_error(ERR_INVALID_FIELD, f"metric must be one of: {', '.join(METRIC_COLUMNS)} — got {metric!r}")
@@ -342,28 +396,31 @@ def _read_metrics_series(
                 f"{metric!r} is configured as private (HEALTH_PRIVATE_FIELDS) and can't be analyzed.",
             )
     assert all(m in metrics for m, _, _ in source_windows)
+    assert incompatible in ("raise", "drop", "allow")
+    compatibility: dict[str, StatisticCompatibility] = {}
     try:
         with _readonly_connection(HEALTH_DB_PATH) as conn:
             rows = daily_metrics_wide(conn, metrics, start.isoformat(), end.isoformat()) if metrics else []
             sources = [
                 SourceSummary.from_mapping(projected_source_summary(conn, m, s_, e_)) for m, s_, e_ in source_windows
             ]
+            for metric in metrics:
+                found = statistic_compatibility(conn, metric, [(start, end)])
+                if found is not None:
+                    compatibility[metric] = StatisticCompatibility(**found)
     except db_error_types() as exc:
-        logger.error("Database error reading %s: %s", HEALTH_DB_PATH, exc)
-        if _is_locked_error(exc):
-            raise _tool_error(
-                ERR_DATABASE_LOCKED,
-                "Could not read the health database — it is locked by another process. Try again in a moment.",
-            ) from exc
-        raise _tool_error(
-            ERR_DATABASE_ERROR,
-            "Could not read the health database — it may be missing or corrupt. Try again, or re-run init_db.py.",
-        ) from exc
+        _raise_db_error(exc)
     series = {
         metric: [Point(parse_date(row["date"], "date"), float(row[metric])) for row in rows if row[metric] is not None]
         for metric in metrics
     }
-    return series, sources
+    for metric, found_compat in compatibility.items():
+        if not found_compat.compatible:
+            if incompatible == "raise":
+                raise IncompatibleStatisticsError(found_compat)
+            if incompatible == "drop":
+                del series[metric]
+    return series, sources, compatibility
 
 
 def _fetch_metric_series(metric: str, start: date_type, end: date_type) -> list[Point]:
@@ -375,8 +432,30 @@ def _fetch_metric_series(metric: str, start: date_type, end: date_type) -> list[
 def _fetch_covariates(start: date_type, end: date_type) -> dict[str, list[Point]]:
     """Every non-private metric's series, for testing whether a metric's missing days go with another metric's
     values (see qs_evidence.missingness). Private metrics are never read: a claim naming or reacting to one
-    would leak its shape."""
-    return _fetch_metrics_series([m for m in METRIC_COLUMNS if m not in PRIVATE_FIELDS], start, end)
+    would leak its shape. A metric whose values in the window mix measurement algorithms is left out: its
+    values are not one quantity, so testing against them would be testing against an artefact."""
+    return _fetch_metrics_series([m for m in METRIC_COLUMNS if m not in PRIVATE_FIELDS], start, end, "drop")
+
+
+def _hrv_algorithm_for(metric: str, windows: Sequence[tuple[date_type, date_type]]) -> str | None:
+    """The compatibility boundary for one analysis. For a metric with algorithm semantics (hrv_ms), read every
+    observation in the windows taken together -- so two periods compared against each other are checked as one
+    -- and raise IncompatibleStatisticsError when they are not one statistic; otherwise return that one
+    algorithm (None when there is no data). Every other metric, and a private one (refused by the series read
+    that follows, without anything of it being read here), returns None without touching the database."""
+    if metric not in STATISTIC_METRICS or metric in PRIVATE_FIELDS:
+        return None
+    try:
+        with _readonly_connection(HEALTH_DB_PATH) as conn:
+            found = statistic_compatibility(conn, metric, windows)
+    except db_error_types() as exc:
+        _raise_db_error(exc)
+    if found is None:
+        return None
+    compatibility = StatisticCompatibility(**found)
+    if not compatibility.compatible:
+        raise IncompatibleStatisticsError(compatibility)
+    return compatibility.hrv_algorithms[0] if compatibility.hrv_algorithms else None
 
 
 def _baseline_stats(series: list[Point]) -> BaselineStats:
@@ -628,7 +707,17 @@ def get_metric_history(
         start, end = resolve_range(start_date, end_date, default_days=30)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
-    series = _fetch_metric_series(metric, start, end)
+    # A history only lists values, so a range mixing HRV algorithms is returned, not refused: each point is
+    # labelled with its algorithm and hrv_compatibility says whether the points are one statistic.
+    found, _sources, compatibility = _read_metrics_series([metric], start, end, [], incompatible="allow")
+    series = found[metric]
+    algorithms: dict[str, str] = {}
+    if metric in STATISTIC_METRICS:
+        try:
+            with _readonly_connection(HEALTH_DB_PATH) as conn:
+                algorithms = daily_hrv_algorithms(conn, start, end)
+        except db_error_types() as exc:
+            _raise_db_error(exc)
     evidence = Evidence(**build_evidence(series, start, end))
     return GetMetricHistoryResult(
         metric=metric,
@@ -636,6 +725,10 @@ def get_metric_history(
         points=[MetricSeriesPoint(date=p.day.isoformat(), value=p.value) for p in series],
         evidence=evidence,
         data_health=_data_health(evidence, metric=metric),
+        hrv_compatibility=compatibility.get(metric),
+        hrv_algorithm_by_date=(
+            {p.day.isoformat(): algorithms[p.day.isoformat()] for p in series} if metric in STATISTIC_METRICS else None
+        ),
     )
 
 
@@ -682,6 +775,7 @@ def get_baseline(metric: str, start_date: str | None = None, end_date: str | Non
         start, end = resolve_range(start_date, end_date, default_days=90)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
+    algorithm = _hrv_algorithm_for(metric, [(start, end)])
     series = _fetch_metric_series(metric, start, end)
     stats = _baseline_stats(series)
     evidence = Evidence(**build_evidence(series, start, end))
@@ -697,6 +791,7 @@ def get_baseline(metric: str, start_date: str | None = None, end_date: str | Non
     )
     return GetBaselineResult(
         metric=metric,
+        hrv_algorithm=algorithm,
         range=DateRange(start_date=start.isoformat(), end_date=end.isoformat()),
         baseline=stats,
         claim=_claim_evidence(assessment, evidence),
@@ -756,6 +851,7 @@ def detect_metric_anomalies(
         start, end = resolve_range(start_date, end_date, default_days=90)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
+    algorithm = _hrv_algorithm_for(metric, [(start, end)])
     series = _fetch_metric_series(metric, start, end)
     anomalies = detect_anomalies(series, threshold=threshold)
     (provenance,) = _provenance_for([(metric, start, end)])
@@ -770,6 +866,7 @@ def detect_metric_anomalies(
     evidence = Evidence(**build_evidence(series, start, end))
     return DetectAnomaliesResult(
         metric=metric,
+        hrv_algorithm=algorithm,
         range=DateRange(start_date=start.isoformat(), end_date=end.isoformat()),
         threshold=threshold,
         anomalies=[AnomalyPoint(**a) for a in anomalies],
@@ -828,6 +925,7 @@ def calculate_metric_trend(
         start, end = resolve_range(start_date, end_date, default_days=30)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
+    algorithm = _hrv_algorithm_for(metric, [(start, end)])
     series = _fetch_metric_series(metric, start, end)
     trend = _trend_stats(series)
     (provenance,) = _provenance_for([(metric, start, end)])
@@ -843,6 +941,7 @@ def calculate_metric_trend(
     evidence = Evidence(**build_evidence(series, start, end))
     return CalculateTrendResult(
         metric=metric,
+        hrv_algorithm=algorithm,
         range=DateRange(start_date=start.isoformat(), end_date=end.isoformat()),
         trend=trend,
         evidence=evidence,
@@ -900,6 +999,9 @@ def compare_metric_periods(
         start_b, end_b = resolve_range(period_b_start, period_b_end, default_days=0)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
+    # Checked across both periods together: SDNN in one period and RMSSD in the other is each consistent on its
+    # own, and comparing them would still compare two different statistics.
+    algorithm = _hrv_algorithm_for(metric, [(start_a, end_a), (start_b, end_b)])
     series_a = _fetch_metric_series(metric, start_a, end_a)
     series_b = _fetch_metric_series(metric, start_b, end_b)
     result = compare_periods(series_a, series_b)
@@ -928,6 +1030,7 @@ def compare_metric_periods(
     )
     return ComparePeriodsResult(
         metric=metric,
+        hrv_algorithm=algorithm,
         period_a=DateRange(start_date=start_a.isoformat(), end_date=end_a.isoformat()),
         period_b=DateRange(start_date=start_b.isoformat(), end_date=end_b.isoformat()),
         period_a_stats=BaselineStats(**result["period_a"]),
@@ -1014,6 +1117,7 @@ def find_metric_correlation(
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
     if abs(lag_days) > MAX_RANGE_DAYS:
         raise _tool_error(ERR_INVALID_RANGE, f"lag_days must be between -{MAX_RANGE_DAYS} and {MAX_RANGE_DAYS}.")
+    algorithm = _hrv_algorithm_for(metric_a, [(start, end)]) or _hrv_algorithm_for(metric_b, [(start, end)])
     series_a = _fetch_metric_series(metric_a, start, end)
     series_b = _fetch_metric_series(metric_b, start, end)
     result = find_correlations(series_a, series_b, lag_days=lag_days)
@@ -1036,6 +1140,7 @@ def find_metric_correlation(
     return CorrelationResult(
         metric_a=metric_a,
         metric_b=metric_b,
+        hrv_algorithm=algorithm,
         **result,
         **_migrated_claim_fields_comparative(assessment, evidence_a, evidence_b),
         data_health=_data_health([evidence_a, evidence_b], assessment.decision, metric=[metric_a, metric_b]),
@@ -1111,15 +1216,23 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
     # One read for every metric over the baseline and recent windows (they are adjacent), split by day below:
     # 18 separate reads each re-ran the schema bootstrap, which was ~80% of this tool's time.
     # Source provenance for both windows of every metric is read on that same connection (see _provenance_for).
-    window_series, window_provenance = _read_metrics_series(
+    # A metric whose values over the two windows mix measurement algorithms (hrv_ms as SDNN and RMSSD) is left
+    # out of the scan, never computed on, and listed in incompatible_metrics instead.
+    window_series, window_provenance, compatibility = _read_metrics_series(
         metrics,
         baseline_start,
         end,
         [(m, recent_start, end) for m in metrics] + [(m, baseline_start, baseline_end) for m in metrics],
+        incompatible="drop",
     )
     recent_provenance = dict(zip(metrics, window_provenance[: len(metrics)], strict=True))
     baseline_provenance = dict(zip(metrics, window_provenance[len(metrics) :], strict=True))
+    incompatible_metrics = [c for c in compatibility.values() if not c.compatible]
     for metric in metrics:
+        if metric not in window_series:
+            continue
+        found_compat = compatibility.get(metric)
+        algorithm = found_compat.hrv_algorithms[0] if found_compat and found_compat.hrv_algorithms else None
         recent_series = [point for point in window_series[metric] if point.day >= recent_start]
         baseline_series = [point for point in window_series[metric] if point.day <= baseline_end]
         # One evidence object per metric, over the full window this metric's
@@ -1150,6 +1263,7 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
                 ChangeNote(
                     metric=metric,
                     kind="shift",
+                    hrv_algorithm=algorithm,
                     detail=(
                         f"{metric} is {direction} {abs(comparison['pct_change'])}% over the last {days} days "
                         f"(avg {comparison['period_a']['mean']}) vs. the {days * 4} days before that "
@@ -1178,6 +1292,7 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
                 ChangeNote(
                     metric=metric,
                     kind="anomaly",
+                    hrv_algorithm=algorithm,
                     detail=(
                         f"{metric} on {anomaly['date']} was {anomaly['value']} "
                         f"({anomaly['direction']} the recent median, "
@@ -1203,6 +1318,7 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
                 ChangeNote(
                     metric=metric,
                     kind="trend",
+                    hrv_algorithm=algorithm,
                     detail=f"{metric} has been {trend['direction']} over the last {days} days "
                     f"({trend['slope_per_day']:+g}/day, r²={trend['r_squared']}).",
                     evidence=metric_evidence,
@@ -1214,6 +1330,7 @@ def get_recent_changes(days: int = 7) -> GetRecentChangesResult:
         recent_range=DateRange(start_date=recent_start.isoformat(), end_date=end.isoformat()),
         baseline_range=DateRange(start_date=baseline_start.isoformat(), end_date=baseline_end.isoformat()),
         changes=changes,
+        incompatible_metrics=incompatible_metrics,
         data_health=_data_health(metric_evidences or [Evidence(**build_evidence([], baseline_start, end))]),
     )
 
@@ -1268,6 +1385,8 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
         raise _tool_error(ERR_INVALID_DATE, str(exc)) from exc
 
     baseline_start = target_day - timedelta(days=90)
+    # The 30-day trend window lies inside this one, so one check covers every series of `metric` used below.
+    algorithm = _hrv_algorithm_for(metric, [(baseline_start, target_day)])
     series = _fetch_metric_series(metric, baseline_start, target_day)
     stats = compute_baseline(series)
     target_point = next((p for p in series if p.day == target_day), None)
@@ -1297,8 +1416,15 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
     # Paired with `correlated` positionally (before the top-5 truncation below) so the composite
     # decision below can be built from exactly the correlations actually surfaced to the caller.
     correlation_assessments: list[Assessment] = []
+    incompatible_metrics: list[StatisticCompatibility] = []
     for other in METRIC_COLUMNS:
         if other == metric or other in PRIVATE_FIELDS:
+            continue
+        try:
+            other_algorithm = _hrv_algorithm_for(other, [(baseline_start, target_day)])
+        except IncompatibleStatisticsError as exc:
+            # Not correlated at all, rather than correlated against values that are not one quantity.
+            incompatible_metrics.append(exc.compatibility)
             continue
         other_series = _fetch_metric_series(other, baseline_start, target_day)
         result = find_correlations(series, other_series, lag_days=0)
@@ -1320,6 +1446,7 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
                 CorrelationResult(
                     metric_a=metric,
                     metric_b=other,
+                    hrv_algorithm=algorithm or other_algorithm,
                     **result,
                     **_migrated_claim_fields_comparative(
                         corr_assessment,
@@ -1355,6 +1482,11 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
         )
     for c in correlated:
         facts.append(f"{c.metric_b} correlates with {metric} over this window (r={c.r}, n={c.n}).")
+    for skipped in incompatible_metrics:
+        facts.append(
+            f"{skipped.metric} was not tested for correlation: its values in this window mix measurement "
+            f"algorithms ({', '.join(skipped.hrv_algorithms)}) that are not the same statistic."
+        )
 
     if conflicting_days:
         window_days = (target_day - trend_start).days + 1
@@ -1437,6 +1569,8 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
     trend_claim = _claim_evidence(trend_assessment, Evidence(**build_evidence(trend_series, trend_start, target_day)))
     return ExplainMetricChangeResult(
         metric=metric,
+        hrv_algorithm=algorithm,
+        incompatible_metrics=incompatible_metrics,
         date=date,
         value=value,
         baseline_range=DateRange(start_date=baseline_start.isoformat(), end_date=target_day.isoformat()),

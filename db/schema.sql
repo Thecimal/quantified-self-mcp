@@ -1,5 +1,6 @@
 -- Source of truth. Column set matches logic.py's MEASUREMENTS_SCHEMA (schema
--- v3) + MEASUREMENT_PROVENANCE_COLUMNS (v4) exactly, so whichever of the two
+-- v3) + MEASUREMENT_PROVENANCE_COLUMNS (v4) + the two statistic columns
+-- db/invariant.py's bootstrap() adds (v11) exactly, so whichever of the two
 -- creates this table first, the other's "IF NOT EXISTS"/guarded-ALTER path is
 -- a true no-op rather than a second, divergent definition. See db/invariant.py
 -- for why both paths need to agree.
@@ -13,7 +14,16 @@ CREATE TABLE IF NOT EXISTS measurements (
     source_type TEXT,
     importer    TEXT,
     imported_at TEXT,
-    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    -- Which statistic an hrv_ms observation is: 'sdnn', 'rmssd' or 'unknown'
+    -- (NULL for every other metric, and read as 'unknown' on an hrv_ms row).
+    -- SDNN and RMSSD are different statistics that share a unit, so they are
+    -- kept apart by the projection below and by the analytics (see
+    -- db/aggregation.py and logic.statistic_compatibility). source_field names
+    -- the provider field the value was read from, where the importer knows it.
+    -- Both are also added to an existing table by db/invariant.bootstrap().
+    hrv_algorithm TEXT,
+    source_field  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_measurements_metric_timestamp
     ON measurements (metric, timestamp);
@@ -47,6 +57,9 @@ CREATE TABLE IF NOT EXISTS daily_metrics (
     source_count          INTEGER NOT NULL DEFAULT 1,
     resolution            TEXT NOT NULL DEFAULT 'single'
         CHECK (resolution IN ('single', 'priority', 'fallback')),
+    -- hrv_ms only: the algorithm of the observations the value was computed
+    -- from ('sdnn', 'rmssd' or 'unknown'). One day's value never mixes two.
+    hrv_algorithm         TEXT,
     PRIMARY KEY (date, metric)
 );
 

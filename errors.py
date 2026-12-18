@@ -31,6 +31,9 @@ ERR_INVALID_DURATION = "invalid_duration"
 ERR_INVALID_INTENSITY = "invalid_intensity"
 ERR_EXPORT_FAILED = "export_failed"
 ERR_INVALID_TEXT = "invalid_text"
+# An analysis whose window mixes measurement algorithms (hrv_ms: SDNN and RMSSD, or an unknown one) that cannot
+# be combined into one statistic. Nothing was computed; the message names the algorithms and their sources.
+ERR_INCOMPATIBLE_STATISTICS = "incompatible_statistics"
 
 
 def _tool_error(code: str, message: str) -> ToolError:

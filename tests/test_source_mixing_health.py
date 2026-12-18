@@ -31,12 +31,16 @@ def _iso(days_ago):
 
 
 def _hrv(days_ago, value, source, hour=7):
+    # Every source here records the same statistic, so these tests exercise source mixing alone. HRV values of
+    # different (or unknown) algorithms are not reported as mixed sources but refused outright; see
+    # tests/test_hrv_algorithm_provenance.py.
     return {
         "timestamp": f"{_iso(days_ago)}T{hour:02d}:00:00",
         "metric": "hrv_ms",
         "value": value,
         "unit": "ms",
         "source": source,
+        "hrv_algorithm": "rmssd",
     }
 
 

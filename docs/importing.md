@@ -40,6 +40,42 @@ quantified-self-init-db whoop.json --source whoop
 quantified-self-init-db oura.json --source oura
 ```
 
+## HRV measurement algorithm
+
+`hrv_ms` is stored in milliseconds, but SDNN and RMSSD are different statistics and are not interchangeable: there is
+no reliable conversion between them. Every HRV observation therefore records the algorithm its *provider field*
+states, as `hrv_algorithm` (`sdnn`, `rmssd` or `unknown`), and the field it was read from, as `source_field`. The
+algorithm is never inferred from a device, app or importer name.
+
+| Importer | Field | `hrv_algorithm` |
+| :--- | :--- | :--- |
+| Apple Health | `HKQuantityTypeIdentifierHeartRateVariabilitySDNN` | `sdnn` |
+| Health Auto Export, HealthSave | `heart_rate_variability` (HealthKit's only HRV type, SDNN) | `sdnn` |
+| WHOOP | recovery `score.hrv_rmssd_milli` | `rmssd` |
+| Oura | sleep `average_hrv` (documented by Oura as RMSSD) | `rmssd` |
+| Health Connect | `HeartRateVariabilityRmssdRecord`, or a `heartRateVariabilityRmssd` field | `rmssd` |
+| Health Connect | `HeartRateVariabilityRecord.heartRateVariabilityMillis` | `unknown` |
+| Fitbit | CSV `rmssd` column, JSON `value.rmssd` | `rmssd` |
+| Fitbit | a bare number in a file whose name mentions HRV | `unknown` |
+| Garmin | `rmssd` | `rmssd` |
+| Garmin | `hrvValue`, `lastNightAvg` | `unknown` |
+| CSV, `log_daily_metric`, `log_measurement` | — | `unknown` |
+
+The analytics tools never combine values that are not one statistic. A baseline, trend, anomaly scan, period
+comparison, correlation or explanation whose window holds SDNN and RMSSD, or an `unknown` value alongside any other
+(including `unknown` values from a different source or field), is refused with the error code
+`incompatible_statistics`, naming each algorithm and where it came from; nothing is computed. A narrower window
+holding one algorithm works as usual. `get_recent_changes` and `explain_metric_change` leave such a metric out and
+list it in `incompatible_metrics`, `read_health_data` returns the rows but no HRV summary, and
+`get_metric_history` labels each point's algorithm. The daily value of a day never averages two algorithms.
+
+**Garmin:** the export's `hrvValue` and `lastNightAvg` fields do not state which statistic they are, so they are
+stored as `unknown` rather than assumed to be RMSSD. Only a field named `rmssd` is recorded as RMSSD.
+
+**Databases created before this:** existing HRV values never recorded where they came from, so they are marked
+`unknown`. Re-run the import for each source with this release to record the algorithm its fields state; the
+unknown rows are replaced, not duplicated.
+
 ## Supported Import Formats
 
 ### 1. CSV (`--source csv`)
@@ -50,7 +86,7 @@ By default, `.csv` files are expected to have a `date` column (format `YYYY-MM-D
 * `sleep_hours` (hours)
 * `resting_heart_rate` (bpm)
 * `heart_rate` (bpm)
-* `hrv_ms` (ms)
+* `hrv_ms` (ms) — stored with `hrv_algorithm` `unknown`: a CSV column does not say which statistic it holds (see [HRV measurement algorithm](#hrv-measurement-algorithm))
 * `weight_kg` (kg)
 * `workout_minutes` (minutes)
 * `mood` (scale 1–10)
@@ -112,7 +148,7 @@ account, and other API versions are not covered.
 | --- | --- | --- |
 | `sleep_hours` | sleep `score.stage_summary` | light + slow-wave + REM time, in hours (awake and in-bed time not counted); naps are included; needs `score_state` `SCORED`; counted toward the local day you woke up |
 | `resting_heart_rate` | recovery `score.resting_heart_rate` | needs `SCORED`; dated by the sleep it points to, which must be in the same file |
-| `hrv_ms` | recovery `score.hrv_rmssd_milli` | an **RMSSD**, not Apple Health's SDNN, so the two are not directly comparable |
+| `hrv_ms` | recovery `score.hrv_rmssd_milli` | an **RMSSD** (`hrv_algorithm` `rmssd`), not Apple Health's SDNN; the analytics never combine the two |
 | `workout_minutes` | workout `end` minus `start` | counted toward the local start day; needs no score |
 
 Each value is kept as its own observation with the source `WHOOP`, so it can be told apart from other devices.
@@ -137,7 +173,7 @@ quantified-self-init-db oura.json --source oura --report
 | `sleep_hours` | `total_sleep_duration` | Duration in seconds converted to hours |
 | `steps` | `steps` (daily activity) | Total daily steps |
 | `resting_heart_rate` | `lowest_heart_rate` | Lowest resting heart rate observed during sleep |
-| `hrv_ms` | `average_hrv` | Average RMSSD (ms) |
+| `hrv_ms` | `average_hrv` | Average RMSSD (ms), `hrv_algorithm` `rmssd` |
 | `workout_minutes` | `duration` (workout sessions) | Workout duration in minutes |
 
 Each value is stored as an observation tagged with `source="Oura"` and provenance metadata.
@@ -175,7 +211,7 @@ quantified-self-init-db takeout-fitbit.zip --source fitbit --report
 | `sleep_hours` | `sleep-*.json` (`minutesAsleep`) | Converted to hours (`dateOfSleep` day) |
 | `resting_heart_rate` | `resting_heart_rate-*.json` / `daily_resting_heart_rate.csv` | Daily mean (zero sentinels ignored) |
 | `heart_rate` | `heart_rate-*.json` (`value.bpm`) | Daily mean |
-| `hrv_ms` | HRV CSV summaries (`rmssd`) / JSON `rmssd` | Daily mean RMSSD (ms) |
+| `hrv_ms` | HRV CSV summaries (`rmssd`) / JSON `rmssd` | RMSSD (ms), `hrv_algorithm` `rmssd`; a bare value in an HRV-named file is `unknown` |
 | `weight_kg` | `weight-*.json` (`kg` or `lb`) | Latest reading per day (`lb` converted to `kg`) |
 | `workout_minutes` | `exercise-*.json` (`activeDuration` / `duration`) | Milliseconds converted to minutes |
 
@@ -197,7 +233,7 @@ quantified-self-init-db garmin_export.zip --source garmin --report
 | `workout_minutes` | `*summarizedActivities.json` / `Activities.csv` | `duration` (ms) or `durationInSeconds` / `Time` converted to minutes |
 | `heart_rate` | `*summarizedActivities.json` (`avgHr`) / `Activities.csv` (`Avg HR`) | Daily mean |
 | `weight_kg` | Biometric `weight` records (grams -> kg) | Latest reading per day |
-| `hrv_ms` | Wellness HRV (`hrvValue` / `rmssd`) | Daily mean RMSSD (ms) |
+| `hrv_ms` | Wellness HRV (`hrvValue` / `rmssd` / `lastNightAvg`) | HRV (ms): `rmssd` only from the `rmssd` field; `hrvValue` and `lastNightAvg` state no statistic and are `unknown` |
 
 Observations carry `source="Garmin"` (or `deviceName` when present in activity summaries). Binary `.fit` files are not currently parsed.
 

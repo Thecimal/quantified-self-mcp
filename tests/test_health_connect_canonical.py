@@ -442,6 +442,16 @@ def test_daily_aggregates_are_unchanged_for_a_representative_export(tmp_path):
         "workout_minutes",
     ]
     assert adapted.raw_measurements == [
+        # Both HRV records state RMSSD (one by record type, one by field name), so the day keeps its pooled mean.
+        {
+            "timestamp": "2026-06-01T12:00:00",
+            "metric": "hrv_ms",
+            "value": 45.0,
+            "source": None,
+            "hrv_algorithm": "rmssd",
+            "source_field": "HeartRateVariabilityRecord.heartRateVariabilityRmssd, "
+            "HeartRateVariabilityRmssdRecord.heartRateVariabilityMillis",
+        },
         {"timestamp": "2026-06-01T12:00:00", "metric": "sleep_hours", "value": 6.75, "source": TRACKER},
         {"timestamp": "2026-06-03T12:00:00", "metric": "sleep_hours", "value": 2.0, "source": None},
         {"timestamp": "2026-06-01T12:00:00", "metric": "steps", "value": 1500, "source": WALKER},

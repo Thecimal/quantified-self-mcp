@@ -15,7 +15,8 @@ not derived values:
   red     no data, or the latest import for the importer failed or never finished, or a daily metric
           covers fewer than RED_MAX_COVERAGE_RATIO of the days in its own span
   yellow  not red, but stale, covers fewer than GREEN_MIN_COVERAGE_RATIO of its span, spans fewer than
-          MIN_HISTORY_DAYS, mixes known statistics under one metric name (e.g. HRV as SDNN and as RMSSD),
+          MIN_HISTORY_DAYS, mixes statistics under one metric name (HRV observations whose recorded
+          measurement algorithms cannot be combined: SDNN and RMSSD, or unknown alongside another),
           or has days where several unranked sources were resolved by the fallback rule
   green   none of the above
 Every reason that applies is listed in `limitations`. Episodic metrics (weight, workouts) are not expected
@@ -37,7 +38,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from logic import DEFAULT_STALE_AFTER_DAYS, readonly_connection
+from logic import DEFAULT_STALE_AFTER_DAYS, STATISTIC_METRICS, hrv_compatibility_key, readonly_connection
 from metric_registry import METRICS
 
 GREEN, YELLOW, RED = "green", "yellow", "red"
@@ -51,19 +52,6 @@ EPISODIC_METRICS = frozenset({"weight_kg", "workout_minutes"})
 
 UNATTRIBUTED = "(unattributed)"
 
-# What an importer's value for a metric statistically *is*, where the adapters document it
-# (import_adapters.py). A metric whose rows carry more than one known statistic mixes meanings under one
-# name, which analytics cannot see.
-KNOWN_STATISTICS: dict[tuple[str, str], str] = {
-    ("apple-health", "hrv_ms"): "sdnn",
-    ("health-auto-export", "hrv_ms"): "sdnn",
-    ("healthsave", "hrv_ms"): "sdnn",
-    ("health-connect", "hrv_ms"): "rmssd",
-    ("whoop", "hrv_ms"): "rmssd",
-    ("oura", "hrv_ms"): "rmssd",
-    ("fitbit", "hrv_ms"): "rmssd",
-    ("garmin", "hrv_ms"): "rmssd",
-}
 
 # domain -> metrics read from daily_metrics. A domain is as strong as its weakest metric.
 METRIC_DOMAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -222,6 +210,11 @@ def _resolved_order(item: tuple[tuple[str, str | None], int]) -> tuple[bool, str
     return (source is None, source or "")
 
 
+def _single(found: set[str]) -> str | None:
+    """The one statistic of a set, or None when there are none or several (see "statistics" for the list)."""
+    return next(iter(found)) if len(found) == 1 else None
+
+
 def _metric_order(metric: str) -> tuple[int, str]:
     keys = list(METRICS)
     return (keys.index(metric) if metric in METRICS else len(keys), metric)
@@ -294,13 +287,25 @@ def compute_source_coverage(
             multi_source_days[metric] = multi_source_days.get(metric, 0) + 1
         resolved_days[(metric, resolved_source)] = resolved_days.get((metric, resolved_source), 0) + 1
 
-    # statistics known per metric, across every importer that wrote it
+    # The measurement algorithm each observation records (measurements.hrv_algorithm), per (importer, source,
+    # metric) and per metric -- read from the observations themselves, not assumed from an importer's name. A
+    # metric mixes statistics when its observations cannot all enter one series (logic.hrv_compatibility_key):
+    # SDNN with RMSSD, or an unknown algorithm with any other, or unknowns of different provenance.
+    statistics_by_row: dict[tuple[str | None, str | None, str], set[str]] = {}
     statistics_by_metric: dict[str, set[str]] = {}
-    for importer, _source, metric in source_days:
-        known = KNOWN_STATISTICS.get((importer or "", metric))
-        if known:
-            statistics_by_metric.setdefault(metric, set()).add(known)
-    mixed = {metric for metric, found in statistics_by_metric.items() if len(found) > 1}
+    keys_by_metric: dict[str, set[tuple]] = {}
+    statistic_metrics = sorted(m for m in STATISTIC_METRICS if m not in excluded)
+    if statistic_metrics:
+        marks = ", ".join("?" for _ in statistic_metrics)
+        for importer, source, metric, algorithm, field in conn.execute(
+            "SELECT DISTINCT importer, source, metric, COALESCE(hrv_algorithm, 'unknown'), source_field "
+            f"FROM measurements WHERE metric IN ({marks})",
+            statistic_metrics,
+        ):
+            statistics_by_row.setdefault((importer, source, metric), set()).add(algorithm)
+            statistics_by_metric.setdefault(metric, set()).add(algorithm)
+            keys_by_metric.setdefault(metric, set()).add(hrv_compatibility_key(algorithm, importer, source, field))
+    mixed = {metric for metric, keys in keys_by_metric.items() if len(keys) > 1}
 
     # rows sharing a (source, metric) label cannot be told apart in daily_metrics.resolved_source
     label_counts: dict[tuple[str | None, str], int] = {}
@@ -337,7 +342,8 @@ def compute_source_coverage(
                     "units": sorted(info["units"]),
                     "source_types": sorted(info["source_types"]),
                     "last_imported_at": info["last_imported_at"],
-                    "statistic": KNOWN_STATISTICS.get((importer or "", metric)),
+                    "statistic": _single(statistics_by_row.get((importer, source, metric), set())),
+                    "statistics": sorted(statistics_by_row.get((importer, source, metric), set())),
                     "days_resolved_to_source": (
                         resolved_days.get((metric, source), 0) if label_counts[(source, metric)] == 1 else None
                     ),

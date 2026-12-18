@@ -2,10 +2,12 @@
 Canonical definition of the raw -> daily aggregation semantics.
 
 For each (metric, day) exactly one source's observations are aggregated, never
-a blend of devices. The winning source is the highest-ranked present source in
-source_priority (a metric's own list, else the '*' list); with none ranked, the
-source that observed the most distinct hours of the day, then the one with the
-latest observation, then the source name (a missing source sorts last). The
+a blend of devices, and for hrv_ms exactly one measurement algorithm's (see
+statistic_group_sql): SDNN and RMSSD are never averaged into one value. The
+winning source is the highest-ranked present source in source_priority (a
+metric's own list, else the '*' list); with none ranked, the source that
+observed the most distinct hours of the day, then the one with the latest
+observation, then the source name (a missing source sorts last). The
 order is written once, in _winner_order_by().
 
 One semantic definition (`aggregation_case_sql`), three consumers:
@@ -19,19 +21,55 @@ else should need to change.
 
 AGGREGATION_METHODS = {"sum", "mean", "last"}
 
+# The one metric whose observations carry a measurement algorithm. SDNN and RMSSD
+# are different statistics that share the unit ms, and no reliable conversion
+# between them exists, so their observations are never aggregated together.
+HRV_METRIC = "hrv_ms"
+HRV_ALGORITHMS = ("sdnn", "rmssd", "unknown")
+KNOWN_HRV_ALGORITHMS = ("sdnn", "rmssd")
+
+
+def statistic_group_sql(prefix: str = "") -> str:
+    """The statistic group of a measurements row, as SQL (prefix "m." for an alias, "" for an unaliased
+    table). NULL for every metric except hrv_ms, so nothing changes for them. For hrv_ms it is the algorithm
+    when that is known ('sdnn' or 'rmssd'); an unknown (or NULL) algorithm is grouped by the importer and
+    source field it came from as well, so unknown values from different provider fields are never merged
+    with each other either. The projection aggregates one (source, group) per day, never a blend."""
+    p = prefix
+    known = ", ".join(f"'{a}'" for a in KNOWN_HRV_ALGORITHMS)
+    return (
+        f"(CASE WHEN {p}metric = '{HRV_METRIC}' THEN "
+        f"CASE WHEN {p}hrv_algorithm IN ({known}) THEN {p}hrv_algorithm "
+        f"ELSE 'unknown|' || COALESCE({p}importer, '') || '|' || COALESCE({p}source_field, '') END END)"
+    )
+
+
+def statistic_label_sql(group_sql: str) -> str:
+    """daily_metrics.hrv_algorithm for a statistic group: the known algorithm, 'unknown', or NULL."""
+    known = ", ".join(f"'{a}'" for a in KNOWN_HRV_ALGORITHMS)
+    return (
+        f"(CASE WHEN {group_sql} IS NULL THEN NULL WHEN {group_sql} IN ({known}) THEN {group_sql} ELSE 'unknown' END)"
+    )
+
+
 # source_priority.metric value for the list that applies to every metric
 # without a list of its own.
 GLOBAL_PRIORITY_SCOPE = "*"
 
 
-def aggregation_case_sql(metric_sql: str, date_sql: str, source_sql: str, value_col: str = "value") -> str:
+def aggregation_case_sql(
+    metric_sql: str, date_sql: str, source_sql: str, group_sql: str, value_col: str = "value"
+) -> str:
     """
     Build the canonical aggregation expression for a given (metric, date) key.
 
     source_sql is an SQL fragment for the resolved source of that key; only that
     source's measurements are aggregated (NULL-safe: a missing source matches a
     missing source). Every caller must pass one -- aggregating across sources is
-    exactly the bug this parameter exists to prevent.
+    exactly the bug this parameter exists to prevent. group_sql is the resolved
+    statistic group (see statistic_group_sql): for hrv_ms only observations of
+    that one algorithm are aggregated, so SDNN and RMSSD are never averaged
+    together; it is NULL, and matches every row, for all other metrics.
 
     metric_sql / date_sql are SQL fragments identifying the key to aggregate
     (e.g. "NEW.metric" / "date(NEW.timestamp)" in a trigger, or a column
@@ -44,17 +82,18 @@ def aggregation_case_sql(metric_sql: str, date_sql: str, source_sql: str, value_
     assert AGGREGATION_METHODS == {"sum", "mean", "last"}, (
         "AGGREGATION_METHODS changed without updating aggregation_case_sql()"
     )
+    in_group = f"source IS {source_sql} AND {statistic_group_sql()} IS {group_sql}"
     return f"""(
         CASE (SELECT method FROM aggregation_rules WHERE metric = {metric_sql})
             WHEN 'sum'  THEN (SELECT SUM({value_col}) FROM measurements
                                WHERE metric = {metric_sql} AND date(timestamp) = {date_sql}
-                                 AND source IS {source_sql})
+                                 AND {in_group})
             WHEN 'mean' THEN (SELECT AVG({value_col}) FROM measurements
                                WHERE metric = {metric_sql} AND date(timestamp) = {date_sql}
-                                 AND source IS {source_sql})
+                                 AND {in_group})
             WHEN 'last' THEN (SELECT {value_col} FROM measurements
                                WHERE metric = {metric_sql} AND date(timestamp) = {date_sql}
-                                 AND source IS {source_sql}
+                                 AND {in_group}
                                ORDER BY timestamp DESC, id DESC LIMIT 1)
         END
     )"""
@@ -75,29 +114,40 @@ def _priority_rank_sql(metric_sql: str, source_sql: str) -> str:
     )"""
 
 
-def _winner_order_by(rank_sql: str, coverage_sql: str, latest_sql: str, source_sql: str) -> str:
-    """The one definition of which source wins a (metric, day): ranked sources
+def _winner_order_by(rank_sql: str, coverage_sql: str, latest_sql: str, source_sql: str, group_sql: str) -> str:
+    """The one definition of which (source, statistic group) wins a (metric, day): ranked sources
     first (lowest rank), then the most distinct hours observed, then the latest
-    observation, then source name with a missing source last. Both the per-key
+    observation, then source name with a missing source last, then the statistic
+    group (only hrv_ms has more than one per source). Both the per-key
     trigger query and the set-based repair/verify query build their ORDER BY
-    from this, each supplying its own expressions for the four inputs."""
+    from this, each supplying its own expressions for the five inputs."""
     return (
         f"({rank_sql}) IS NULL, {rank_sql}, {coverage_sql} DESC, {latest_sql} DESC, "
-        f"({source_sql}) IS NULL, {source_sql}"
+        f"({source_sql}) IS NULL, {source_sql}, {group_sql}"
     )
+
+
+def _source_count_sql(metric_sql: str, date_sql: str) -> str:
+    """How many distinct sources (a missing source counts as one) have data for the key."""
+    return f"""(SELECT COUNT(*) FROM (SELECT DISTINCT source FROM measurements
+                 WHERE metric = {metric_sql} AND date(timestamp) = {date_sql}))"""
 
 
 def _winner_sql(metric_sql: str, date_sql: str) -> str:
     """One-row query for a single (metric, day) key -- the trigger path. Yields
-    (src, n_sources, rnk): the winning source, how many distinct sources have
-    data for the key, and the winner's priority rank (NULL when unranked). Yields
-    no row at all when the key has no measurements."""
+    (src, grp, n_sources, rnk): the winning source and statistic group, how many
+    distinct sources have data for the key, and the winner's priority rank (NULL
+    when unranked). Yields no row at all when the key has no measurements."""
     rank = _priority_rank_sql(metric_sql, "m.source")
-    order_by = _winner_order_by(rank, "COUNT(DISTINCT strftime('%H', m.timestamp))", "MAX(m.timestamp)", "m.source")
-    return f"""SELECT m.source AS src, COUNT(*) OVER () AS n_sources, {rank} AS rnk
+    group = statistic_group_sql("m.")
+    order_by = _winner_order_by(
+        rank, "COUNT(DISTINCT strftime('%H', m.timestamp))", "MAX(m.timestamp)", "m.source", group
+    )
+    return f"""SELECT m.source AS src, {group} AS grp, {_source_count_sql(metric_sql, date_sql)} AS n_sources,
+               {rank} AS rnk
         FROM measurements m
         WHERE m.metric = {metric_sql} AND date(m.timestamp) = {date_sql}
-        GROUP BY m.source
+        GROUP BY m.source, {group}
         ORDER BY {order_by}
         LIMIT 1"""
 
@@ -115,17 +165,18 @@ def _upsert_key_sql(metric_sql: str, date_sql: str) -> str:
     row when no measurements remain for the key, so this is then a no-op (not a
     NULL-writing upsert) -- that case is handled by _cleanup_key_sql() instead,
     which deletes the row."""
-    agg = aggregation_case_sql(metric_sql, date_sql, "w.src")
+    agg = aggregation_case_sql(metric_sql, date_sql, "w.src", "w.grp")
     resolution = _resolution_case_sql("w.n_sources", "w.rnk")
     return f"""
     INSERT INTO daily_metrics (date, metric, value, raw_measurement_count, aggregation_method, aggregated_at,
-                               resolved_source, source_count, resolution)
+                               resolved_source, source_count, resolution, hrv_algorithm)
     SELECT {date_sql}, {metric_sql}, {agg},
            (SELECT COUNT(*) FROM measurements
-             WHERE metric = {metric_sql} AND date(timestamp) = {date_sql} AND source IS w.src),
+             WHERE metric = {metric_sql} AND date(timestamp) = {date_sql} AND source IS w.src
+               AND {statistic_group_sql()} IS w.grp),
            (SELECT method FROM aggregation_rules WHERE metric = {metric_sql}),
            CURRENT_TIMESTAMP,
-           w.src, w.n_sources, {resolution}
+           w.src, w.n_sources, {resolution}, {statistic_label_sql("w.grp")}
     FROM ({_winner_sql(metric_sql, date_sql)}) AS w
     WHERE 1
     ON CONFLICT(date, metric) DO UPDATE SET
@@ -135,7 +186,8 @@ def _upsert_key_sql(metric_sql: str, date_sql: str) -> str:
         aggregated_at = excluded.aggregated_at,
         resolved_source = excluded.resolved_source,
         source_count = excluded.source_count,
-        resolution = excluded.resolution;
+        resolution = excluded.resolution,
+        hrv_algorithm = excluded.hrv_algorithm;
     """
 
 
@@ -163,6 +215,18 @@ def _missing_rule_guard_sql(metric_sql: str) -> str:
     """
 
 
+def _hrv_algorithm_guard_sql() -> str:
+    """Reject a row whose hrv_algorithm is not one of HRV_ALGORITHMS, or that sets one on a metric other than
+    hrv_ms. A NULL algorithm on an hrv_ms row is accepted and read as 'unknown' (statistic_group_sql), so a
+    writer that predates the column cannot slip a value into a known-algorithm group."""
+    allowed = ", ".join(f"'{a}'" for a in HRV_ALGORITHMS)
+    return f"""
+    SELECT RAISE(ABORT, 'invalid hrv_algorithm for this metric')
+    WHERE NEW.hrv_algorithm IS NOT NULL
+      AND (NEW.metric != '{HRV_METRIC}' OR NEW.hrv_algorithm NOT IN ({allowed}));
+    """
+
+
 def generate_trigger_sql() -> str:
     """AFTER INSERT/UPDATE/DELETE triggers. Fire inside the caller's transaction,
     so measurements and daily_metrics always commit together."""
@@ -175,6 +239,7 @@ def generate_trigger_sql() -> str:
     AFTER INSERT ON measurements
     BEGIN
         {_missing_rule_guard_sql(new_metric)}
+        {_hrv_algorithm_guard_sql()}
         {_upsert_key_sql(new_metric, new_date)}
     END;
     """
@@ -185,6 +250,7 @@ def generate_trigger_sql() -> str:
     AFTER UPDATE ON measurements
     BEGIN
         {_missing_rule_guard_sql(new_metric)}
+        {_hrv_algorithm_guard_sql()}
         {_upsert_key_sql(old_metric, old_date)}
         {_cleanup_key_sql(old_metric, old_date)}
         {_upsert_key_sql(new_metric, new_date)}
@@ -217,28 +283,35 @@ def _expected_projection_sql(metric_filter_sql: str = "") -> str:
     _winner_order_by() either way. metric_filter_sql, e.g. ' AND m.metric =
     :metric', restricts the rebuild to some metrics.
     """
-    order_by = _winner_order_by("ps.rnk", "ps.coverage", "ps.latest", "ps.source")
+    order_by = _winner_order_by("pg.rnk", "pg.coverage", "pg.latest", "pg.source", "pg.grp")
     rank = _priority_rank_sql("m.metric", "m.source")
-    agg = aggregation_case_sql("w.metric", "w.day", "w.src")
+    group = statistic_group_sql("m.")
+    agg = aggregation_case_sql("w.metric", "w.day", "w.src", "w.grp")
     resolution = _resolution_case_sql("w.n_sources", "w.rnk")
     return f"""
-    WITH per_source AS (
-        SELECT m.metric AS metric, date(m.timestamp) AS day, m.source AS source,
+    WITH per_group AS (
+        SELECT m.metric AS metric, date(m.timestamp) AS day, m.source AS source, {group} AS grp,
                COUNT(DISTINCT strftime('%H', m.timestamp)) AS coverage,
                MAX(m.timestamp) AS latest,
                {rank} AS rnk
         FROM measurements m
         WHERE EXISTS (SELECT 1 FROM aggregation_rules r WHERE r.metric = m.metric){metric_filter_sql}
-        GROUP BY m.metric, date(m.timestamp), m.source
+        GROUP BY m.metric, date(m.timestamp), m.source, {group}
+    ),
+    source_counts AS (
+        SELECT metric, day, COUNT(*) AS n_sources
+        FROM (SELECT DISTINCT metric, day, source FROM per_group)
+        GROUP BY metric, day
     ),
     ranked AS (
-        SELECT ps.metric AS metric, ps.day AS day, ps.source AS source, ps.rnk AS rnk,
-               COUNT(*) OVER (PARTITION BY ps.metric, ps.day) AS n_sources,
-               ROW_NUMBER() OVER (PARTITION BY ps.metric, ps.day ORDER BY {order_by}) AS rn
-        FROM per_source ps
+        SELECT pg.metric AS metric, pg.day AS day, pg.source AS source, pg.grp AS grp, pg.rnk AS rnk,
+               sc.n_sources AS n_sources,
+               ROW_NUMBER() OVER (PARTITION BY pg.metric, pg.day ORDER BY {order_by}) AS rn
+        FROM per_group pg
+        JOIN source_counts sc ON sc.metric = pg.metric AND sc.day IS pg.day
     ),
     winners AS (
-        SELECT metric, day, source AS src, rnk, n_sources FROM ranked WHERE rn = 1
+        SELECT metric, day, source AS src, grp, rnk, n_sources FROM ranked WHERE rn = 1
     ),
     expected AS (
         SELECT
@@ -247,11 +320,12 @@ def _expected_projection_sql(metric_filter_sql: str = "") -> str:
             {agg} AS value,
             (SELECT COUNT(*) FROM measurements mm
               WHERE mm.metric = w.metric AND date(mm.timestamp) = w.day
-                AND mm.source IS w.src) AS raw_measurement_count,
+                AND mm.source IS w.src AND {statistic_group_sql("mm.")} IS w.grp) AS raw_measurement_count,
             (SELECT method FROM aggregation_rules WHERE metric = w.metric) AS aggregation_method,
             w.src AS resolved_source,
             w.n_sources AS source_count,
-            {resolution} AS resolution
+            {resolution} AS resolution,
+            {statistic_label_sql("w.grp")} AS hrv_algorithm
         FROM winners w
     )
     """
@@ -286,6 +360,7 @@ def generate_verify_sql() -> str:
        OR d.resolved_source IS NOT expected.resolved_source
        OR d.source_count != expected.source_count
        OR d.resolution != expected.resolution
+       OR d.hrv_algorithm IS NOT expected.hrv_algorithm
 
     UNION ALL
 
@@ -314,9 +389,9 @@ def generate_repair_statements() -> tuple[str, str]:
     insert_sql = f"""
     {_expected_projection_sql()}
     INSERT INTO daily_metrics (date, metric, value, raw_measurement_count, aggregation_method, aggregated_at,
-                               resolved_source, source_count, resolution)
+                               resolved_source, source_count, resolution, hrv_algorithm)
     SELECT date, metric, value, raw_measurement_count, aggregation_method, CURRENT_TIMESTAMP,
-           resolved_source, source_count, resolution
+           resolved_source, source_count, resolution, hrv_algorithm
     FROM expected;
     """
     return delete_sql, insert_sql
@@ -338,9 +413,9 @@ def generate_scoped_repair_statements() -> tuple[str, str]:
     insert_sql = f"""
     {_expected_projection_sql(" AND m.metric = :metric")}
     INSERT INTO daily_metrics (date, metric, value, raw_measurement_count, aggregation_method, aggregated_at,
-                               resolved_source, source_count, resolution)
+                               resolved_source, source_count, resolution, hrv_algorithm)
     SELECT date, metric, value, raw_measurement_count, aggregation_method, CURRENT_TIMESTAMP,
-           resolved_source, source_count, resolution
+           resolved_source, source_count, resolution, hrv_algorithm
     FROM expected;
     """
     return delete_sql, insert_sql

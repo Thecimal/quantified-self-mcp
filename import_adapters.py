@@ -207,15 +207,27 @@ def _format_utc_offset(offset: timedelta | None) -> str | None:
     return f"{'+' if seconds > 0 else '-'}{hours:02d}:{minutes:02d}"
 
 
+def _hrv(algorithm: str, field: str) -> dict[str, str]:
+    """The hrv_algorithm/source_field pair for one HRV observation. `algorithm` is what the provider *field*
+    itself states ("sdnn", "rmssd"), or "unknown" when the field does not say: never inferred from the
+    device, app or importer, since one provider can export more than one HRV statistic."""
+    return {"hrv_algorithm": algorithm, "source_field": field}
+
+
 def _canonical_to_raw(record: CanonicalRecord) -> dict[str, Any]:
-    """Convert an accepted CanonicalRecord into the raw_measurements dict shape."""
-    return {
+    """Convert an accepted CanonicalRecord into the raw_measurements dict shape. An HRV record also carries its
+    hrv_algorithm and source_field, so they reach the measurements table."""
+    raw = {
         "timestamp": record.timestamp,
         "metric": record.metric,
         "value": record.value,
         "unit": record.unit,
         "source": record.source,
     }
+    if record.hrv_algorithm is not None:
+        raw["hrv_algorithm"] = record.hrv_algorithm
+        raw["source_field"] = record.source_field
+    return raw
 
 
 def _validate_record_observations(
@@ -491,15 +503,17 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
             # before taking the date part (date('2026-01-15T23:30:00-08:00') == '2026-01-16'), so keeping the
             # offset here would bucket any evening/night record under the *next* UTC day, disagreeing with `day`
             # above and with what the user's device shows. The offset itself survives in `canonical.timezone`.
-            raw_measurements.append(
-                {
-                    "timestamp": canonical.timestamp,
-                    "metric": metric,
-                    "value": value,
-                    "unit": obs.stored_unit,
-                    "source": canonical.source,
-                }
-            )
+            stored: dict[str, Any] = {
+                "timestamp": canonical.timestamp,
+                "metric": metric,
+                "value": value,
+                "unit": obs.stored_unit,
+                "source": canonical.source,
+            }
+            if canonical.hrv_algorithm is not None:
+                stored["hrv_algorithm"] = canonical.hrv_algorithm
+                stored["source_field"] = canonical.source_field
+            raw_measurements.append(stored)
         pending.clear()
 
     with _open_apple_health_xml(path) as xml_stream:
@@ -546,17 +560,21 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                                 "content; keeping both.",
                                 file=sys.stderr,
                             )
+                    raw: dict[str, Any] = {
+                        "metric": col,
+                        "timestamp": when.replace(tzinfo=None).isoformat(),
+                        "value": value,
+                        "unit": stored_unit,
+                        "source": source_name,
+                        "source_record_id": source_record_id,
+                        "timezone": _apple_timezone(when),
+                    }
+                    if col == "hrv_ms":
+                        # HealthKit names the statistic in the record type itself.
+                        raw.update(_hrv("sdnn", rtype))
                     pending.append(
                         _AppleObservation(
-                            raw={
-                                "metric": col,
-                                "timestamp": when.replace(tzinfo=None).isoformat(),
-                                "value": value,
-                                "unit": stored_unit,
-                                "source": source_name,
-                                "source_record_id": source_record_id,
-                                "timezone": _apple_timezone(when),
-                            },
+                            raw=raw,
                             what=what,
                             day=day,
                             when=when,
@@ -876,6 +894,7 @@ def _hc_observations(index: int, rtype: str, record: dict[str, Any], origin: str
         day: str,
         detail: str | None = None,
         seconds: float | None = None,
+        hrv: dict[str, str] | None = None,
     ) -> _HcObservation:
         offset = _hc_zone_offset(offset_field)
         raw = {
@@ -886,6 +905,7 @@ def _hc_observations(index: int, rtype: str, record: dict[str, Any], origin: str
             "source": origin,
             "source_record_id": _hc_source_record_id(rtype, record_id, detail),
             "timezone": _hc_timezone(offset_field, when),
+            **(hrv or {}),
         }
         return _HcObservation(raw, index, day, when, id_key, seconds)
 
@@ -914,11 +934,24 @@ def _hc_observations(index: int, rtype: str, record: dict[str, Any], origin: str
         return [observation("resting_heart_rate", when, offset_field, bpm, "bpm", day)]
     if rtype in ("HeartRateVariabilityRmssdRecord", "HeartRateVariabilityRecord"):
         when = _parse_hc_datetime(record["time"])
-        ms = record.get("heartRateVariabilityMillis", record.get("heartRateVariabilityRmssd"))
-        hrv = _finite_float(ms, "HeartRateVariability record")
+        field = "heartRateVariabilityMillis" if "heartRateVariabilityMillis" in record else "heartRateVariabilityRmssd"
+        hrv = _finite_float(record.get(field), "HeartRateVariability record")
+        # HeartRateVariabilityRmssdRecord is RMSSD by definition, and a heartRateVariabilityRmssd field names it.
+        # A generic HeartRateVariabilityRecord read through heartRateVariabilityMillis states no statistic.
+        rmssd = rtype == "HeartRateVariabilityRmssdRecord" or field == "heartRateVariabilityRmssd"
         offset_field = record.get("zoneOffset")
         day = _hc_day(when, _hc_zone_offset(offset_field))
-        return [observation("hrv_ms", when, offset_field, hrv, "ms", day)]
+        return [
+            observation(
+                "hrv_ms",
+                when,
+                offset_field,
+                hrv,
+                "ms",
+                day,
+                hrv=_hrv("rmssd" if rmssd else "unknown", f"{rtype}.{field}"),
+            )
+        ]
     if rtype == "WeightRecord":
         when = _parse_hc_datetime(record["time"])
         weight = record["weight"]
@@ -1094,6 +1127,9 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     # The same three summed totals (sleep in seconds), split by the data origin that wrote the records:
     # (metric, day, origin).
     summed_by_origin: dict[tuple[str, str, str | None], float] = defaultdict(float)
+    # (day, algorithm, field for an unknown algorithm else "") -> readings, and the fields that stated them
+    hrv_by_statistic: dict[tuple[str, str, str], list[float]] = defaultdict(list)
+    hrv_fields: dict[tuple[str, str, str], set[str]] = defaultdict(set)
 
     for obs, canonical in zip(accepted, batch.records, strict=True):
         day, value = obs.day, canonical.value
@@ -1106,6 +1142,10 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
             resting_hr_readings[day].append(value)
         elif canonical.metric == "hrv_ms":
             hrv_readings[day].append(value)
+            algorithm, field = canonical.hrv_algorithm or "unknown", canonical.source_field or ""
+            statistic = (day, algorithm, field if algorithm == "unknown" else "")
+            hrv_by_statistic[statistic].append(value)
+            hrv_fields[statistic].add(field)
         elif canonical.metric == "weight_kg":
             prior = weight_latest.get(day)
             try:
@@ -1174,6 +1214,23 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     # made only of observations the contract accepted; the measurements table has no column for the canonical
     # source_record_id, timezone or quality, so those stay on `canonical_records`.
     raw_measurements: list[dict[str, Any]] = []
+    # HRV is stored the same way its day row was before it carried an algorithm (the day's mean, rounded to
+    # 0.1 ms, at the noon placeholder, stamped with the importer's name), but one observation per statistic,
+    # so a day holding RMSSD records and records of an unstated statistic is never averaged into one value.
+    # Readings of one known algorithm are pooled whichever field stated it (their source_field lists every
+    # such field); unknown readings stay apart per field. Every HRV day is covered here, so init_db skips the
+    # HRV day rows.
+    for (day, algorithm, unknown_field), readings in sorted(hrv_by_statistic.items()):
+        fields = ", ".join(sorted(hrv_fields[(day, algorithm, unknown_field)]))
+        raw_measurements.append(
+            {
+                "timestamp": f"{day}T12:00:00",
+                "metric": "hrv_ms",
+                "value": round(sum(readings) / len(readings), 1),
+                "source": None,
+                **_hrv(algorithm, fields),
+            }
+        )
     for (metric, day, origin), total in sorted(
         summed_by_origin.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")
     ):
@@ -1427,6 +1484,7 @@ def adapt_whoop(path: Path) -> AdaptedImport:
                     "source": _WHOOP_SOURCE,
                     "source_record_id": _whoop_record_id("recovery", rec_key_str, "hrv_ms"),
                     "timezone": tz,
+                    **_hrv("rmssd", "recovery.score.hrv_rmssd_milli"),
                 }
             )
             phase2_rec_indices.append(rec_idx)
@@ -1530,7 +1588,9 @@ def adapt_oura(path: Path) -> AdaptedImport:
     skipped = 0
     unsupported_types: defaultdict[str, int] = defaultdict(int)
 
-    def queue(record: dict[str, Any], ts: str, metric: str, val: float, unit: str) -> None:
+    def queue(
+        record: dict[str, Any], ts: str, metric: str, val: float, unit: str, hrv: dict[str, str] | None = None
+    ) -> None:
         obs_idx = len(pending_raws)
         pending_raws.append(
             {
@@ -1540,6 +1600,7 @@ def adapt_oura(path: Path) -> AdaptedImport:
                 "unit": unit,
                 "source": _OURA_SOURCE,
                 "source_record_id": _oura_record_id(record, metric),
+                **(hrv or {}),
             }
         )
         pending_indices.append(obs_idx)
@@ -1571,7 +1632,8 @@ def adapt_oura(path: Path) -> AdaptedImport:
             if "average_hrv" in r and r["average_hrv"] is not None:
                 try:
                     hrv = _finite_float(r["average_hrv"], "average_hrv")
-                    queue(r, ts_noon, "hrv_ms", round(hrv, 1), "ms")
+                    # Oura documents its sleep HRV (average_hrv) as RMSSD.
+                    queue(r, ts_noon, "hrv_ms", round(hrv, 1), "ms", hrv=_hrv("rmssd", "sleep.average_hrv"))
                 except RowError as exc:
                     print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
                     skipped += 1
@@ -1829,9 +1891,7 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
     unsupported_types: defaultdict[str, int] = defaultdict(int)
     skipped = 0
 
-    def build_raw(
-        metric: str, ts: str, value: float | int, unit: str, tz: str | None = None
-    ) -> dict[str, Any]:
+    def build_raw(metric: str, ts: str, value: float | int, unit: str, tz: str | None = None) -> dict[str, Any]:
         return {
             "metric": metric,
             "timestamp": ts,
@@ -1940,9 +2000,7 @@ def adapt_google_fit(path: Path) -> AdaptedImport:
                 tz = _format_utc_offset(start_dt.utcoffset())
                 if activity in _GF_SLEEP_ACTIVITIES:
                     session_sleep_candidates.append(
-                        _GfCandidate(
-                            build_raw("sleep_hours", ts, round(dur_s / 3600, 2), "h", tz), day, seconds=dur_s
-                        )
+                        _GfCandidate(build_raw("sleep_hours", ts, round(dur_s / 3600, 2), "h", tz), day, seconds=dur_s)
                     )
                 else:
                     mins = dur_s / 60
@@ -2318,6 +2376,7 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
         unit: str,
         tz: str | None = None,
         record_id: str | None = None,
+        hrv: dict[str, str] | None = None,
     ) -> None:
         pending_raws.append(
             {
@@ -2328,6 +2387,7 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
                 "source": _FITBIT_SOURCE,
                 "source_record_id": record_id,
                 "timezone": tz,
+                **(hrv or {}),
             }
         )
         pending_indices.append(rec_idx)
@@ -2421,7 +2481,9 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
                             queue_obs(rec_idx, "heart_rate", ts, int(round(bpm)), "bpm", tz=tz)
                         elif "rmssd" in val:
                             rmssd = _finite_float(val["rmssd"], f"{name} rmssd")
-                            queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz)
+                            queue_obs(
+                                rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz, hrv=_hrv("rmssd", "value.rmssd")
+                            )
                         elif "value" in val:
                             rhr = _finite_float(val["value"], f"{name} resting_heart_rate")
                             if val.get("date") is None and rhr == 0:
@@ -2438,8 +2500,10 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
                         bpm = _finite_float(val, f"{name} heart_rate")
                         queue_obs(rec_idx, "heart_rate", ts, int(round(bpm)), "bpm", tz=tz)
                     elif "hrv" in low_name:
-                        rmssd = _finite_float(val, f"{name} hrv")
-                        queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz)
+                        # A bare number in a file whose name mentions HRV: nothing in the record states which
+                        # statistic it is, so it stays unknown rather than being called RMSSD.
+                        hrv_value = _finite_float(val, f"{name} hrv")
+                        queue_obs(rec_idx, "hrv_ms", ts, round(hrv_value, 1), "ms", tz=tz, hrv=_hrv("unknown", "value"))
                     else:
                         steps = _finite_float(val, f"{name} steps")
                         queue_obs(rec_idx, "steps", ts, int(round(steps)), "count", tz=tz)
@@ -2472,7 +2536,7 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
 
                 if lowered.get("rmssd"):
                     rmssd = _finite_float(lowered["rmssd"], f"{name} rmssd")
-                    queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz)
+                    queue_obs(rec_idx, "hrv_ms", ts, round(rmssd, 1), "ms", tz=tz, hrv=_hrv("rmssd", "rmssd"))
                     matched = True
 
                 rhr_raw = lowered.get("restingheartrate") or lowered.get("resting heart rate")
@@ -2559,6 +2623,10 @@ def _garmin_extract_records(payload: Any) -> list[dict[str, Any]]:
     return []
 
 
+# Garmin HRV fields, in the order the adapter reads them. Only "rmssd" names its statistic.
+_GARMIN_HRV_FIELDS = ("hrvValue", "rmssd", "lastNightAvg")
+
+
 def adapt_garmin(path: Path) -> AdaptedImport:
     """Parse a Garmin Connect GDPR/bulk export (.zip, DI_CONNECT directory, .json, or .csv).
 
@@ -2591,6 +2659,7 @@ def adapt_garmin(path: Path) -> AdaptedImport:
         source: str = _GARMIN_SOURCE,
         tz: str | None = None,
         record_id: str | None = None,
+        hrv: dict[str, str] | None = None,
     ) -> None:
         pending_raws.append(
             {
@@ -2601,6 +2670,7 @@ def adapt_garmin(path: Path) -> AdaptedImport:
                 "source": source,
                 "source_record_id": record_id,
                 "timezone": tz,
+                **(hrv or {}),
             }
         )
         pending_indices.append(rec_idx)
@@ -2650,9 +2720,7 @@ def adapt_garmin(path: Path) -> AdaptedImport:
                         continue
                     offset = inner.get("startTimeOffsetInSeconds")
                     tz = (
-                        _format_utc_offset(timedelta(seconds=int(offset)))
-                        if isinstance(offset, (int, float))
-                        else None
+                        _format_utc_offset(timedelta(seconds=int(offset))) if isinstance(offset, (int, float)) else None
                     )
                     sid = inner.get("id") or day
                     queue_obs(
@@ -2745,17 +2813,21 @@ def adapt_garmin(path: Path) -> AdaptedImport:
                     queue_obs(rec_idx, "weight_kg", ts, round(weight_kg, 2), "kg", tz=tz, record_id=rid)
                     matched = True
 
-                hrv_raw = rec.get("hrvValue") or rec.get("rmssd") or rec.get("lastNightAvg")
-                if hrv_raw is not None and (
-                    rec.get("calendarDate") is not None or rec.get("startTimeGmt") is not None
-                ):
+                # The first of these fields with a (truthy) value, in the order this adapter has always read them.
+                # Only "rmssd" states its statistic; Garmin's "hrvValue" and "lastNightAvg" (HRV status) do not
+                # name one in the export, so their values are kept as unknown rather than assumed to be RMSSD.
+                hrv_field = next((k for k in _GARMIN_HRV_FIELDS if rec.get(k)), None)
+                hrv_raw = rec.get(hrv_field) if hrv_field is not None else None
+                if hrv_raw is not None and (rec.get("calendarDate") is not None or rec.get("startTimeGmt") is not None):
                     ts_raw = rec.get("startTimeGmt") if rec.get("startTimeGmt") is not None else rec.get("calendarDate")
                     if isinstance(ts_raw, (int, float)):
                         ts, tz = _garmin_epoch_to_local(ts_raw, None, f"{name} hrv startTimeGmt", is_millis=True)
                     else:
                         ts, tz = _parse_wall_datetime(str(ts_raw), f"{name} hrv timestamp")
                     hrv = _finite_float(hrv_raw, f"{name} hrv")
-                    queue_obs(rec_idx, "hrv_ms", ts, round(hrv, 1), "ms", tz=tz)
+                    assert hrv_field is not None
+                    algorithm = "rmssd" if hrv_field == "rmssd" else "unknown"
+                    queue_obs(rec_idx, "hrv_ms", ts, round(hrv, 1), "ms", tz=tz, hrv=_hrv(algorithm, hrv_field))
                     matched = True
 
                 if not matched:
@@ -2958,6 +3030,10 @@ def adapt_health_auto_export(path: Path) -> AdaptedImport:
                     "source": src,
                     "timezone": tz,
                 }
+                if canonical_metric == "hrv_ms":
+                    # heart_rate_variability is HealthKit's HRV sample, whose only type is
+                    # HKQuantityTypeIdentifierHeartRateVariabilitySDNN.
+                    obs.update(_hrv("sdnn", m_name))
                 if m_name == "apple_exercise_time":
                     exercise_time_candidates.append(obs)
                 else:
@@ -3081,6 +3157,10 @@ def adapt_healthsave(path: Path) -> AdaptedImport:
                 "timezone": tz,
                 "healthsave_metric": name,
             }
+            if canonical_metric == "hrv_ms":
+                # HealthSave exports HealthKit's HRV, whose only type is
+                # HKQuantityTypeIdentifierHeartRateVariabilitySDNN.
+                obs.update(_hrv("sdnn", name))
             candidates.append((rec_idx, obs))
         except (TypeError, ValueError, RowError) as exc:
             print(f"Skipping a HealthSave row ({name}) in {path}: {exc}", file=sys.stderr)

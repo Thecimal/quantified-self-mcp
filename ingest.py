@@ -23,6 +23,11 @@ A CanonicalRecord carries:
   timezone          the record's original UTC offset ("+01:00") or IANA name ("Europe/Berlin"), shape-checked
                     only so validation does not depend on the platform's tz database
   quality           provider-reported confidence normalised to 0..1, None when the provider gives none
+  hrv_algorithm     hrv_ms only: the statistic the value is, "sdnn", "rmssd" or "unknown". The adapter sets it from
+                    the provider *field* the value was read from, never from a device or importer name; an hrv_ms
+                    record that names none is "unknown". Set on any other metric, it is an error.
+  source_field      the provider field the value was read from (e.g. "score.hrv_rmssd_milli"), where the adapter
+                    records it; part of what keeps unknown HRV values from different fields apart
 
 The importer and import time are not the adapter's to set; the pipeline adds them. Unknown keys are an error,
 so a drifting adapter fails loudly instead of silently dropping data.
@@ -40,6 +45,9 @@ from datetime import datetime
 from typing import Any, NamedTuple
 
 from metric_registry import METRICS, metric_bounds
+
+HRV_METRIC = "hrv_ms"
+HRV_ALGORITHMS = frozenset({"sdnn", "rmssd", "unknown"})
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3}|\.\d{6})?$")
 _OFFSET = re.compile(r"^(UTC|[+-](0\d|1[0-4]):[0-5]\d)$")
@@ -68,7 +76,12 @@ _FIELDS = (
     "source_record_id",
     "timezone",
     "quality",
+    "hrv_algorithm",
+    "source_field",
 )
+# Contract fields left out of to_row() when unset, so a record that has nothing to say about them yields the
+# same row as before they existed.
+_OPTIONAL_ROW_FIELDS = ("hrv_algorithm", "source_field")
 _REQUIRED = ("metric", "timestamp", "value")
 
 
@@ -88,10 +101,17 @@ class CanonicalRecord:
     source_record_id: str | None = None
     timezone: str | None = None
     quality: float | None = None
+    hrv_algorithm: str | None = None
+    source_field: str | None = None
 
     def to_row(self) -> dict[str, Any]:
-        """The measurement-row dict the import path takes: every contract field, None where absent."""
-        return asdict(self)
+        """The measurement-row dict the import path takes: every contract field, None where absent, except
+        hrv_algorithm and source_field, which appear only when set (always, for hrv_ms)."""
+        row = asdict(self)
+        for key in _OPTIONAL_ROW_FIELDS:
+            if row[key] is None:
+                del row[key]
+        return row
 
 
 class NormalizedBatch(NamedTuple):
@@ -171,6 +191,19 @@ def _quality(raw: Mapping[str, Any]) -> float | None:
     return float(value)
 
 
+def _hrv_algorithm(metric: str, raw: Mapping[str, Any]) -> str | None:
+    value = _text(raw, "hrv_algorithm")
+    if metric != HRV_METRIC:
+        if value is not None:
+            raise RecordError(f"hrv_algorithm applies to {HRV_METRIC} only, not {metric}")
+        return None
+    if value is None:
+        return "unknown"
+    if value not in HRV_ALGORITHMS:
+        raise RecordError(f"hrv_algorithm must be one of {', '.join(sorted(HRV_ALGORITHMS))}, got {value!r}")
+    return value
+
+
 def normalize_record(raw: Mapping[str, Any]) -> CanonicalRecord:
     """Validate one adapter-produced dict and return it as a CanonicalRecord, normalising the unit.
     Raises RecordError, saying why, for anything that breaks the contract."""
@@ -198,6 +231,8 @@ def normalize_record(raw: Mapping[str, Any]) -> CanonicalRecord:
         source_record_id=_text(raw, "source_record_id"),
         timezone=_timezone(raw),
         quality=_quality(raw),
+        hrv_algorithm=_hrv_algorithm(metric, raw),
+        source_field=_text(raw, "source_field"),
     )
 
 

@@ -30,6 +30,8 @@ APP = "Synthetic Sleep App"
 Q = "HKQuantityTypeIdentifier"
 SLEEP = "HKCategoryTypeIdentifierSleepAnalysis"
 ASLEEP = "HKCategoryValueSleepAnalysisAsleepCore"
+# HealthKit's HRV record type names its statistic, so every stored HRV reading carries it.
+SDNN = {"hrv_algorithm": "sdnn", "source_field": f"{Q}HeartRateVariabilitySDNN"}
 
 
 def _xml(rtype, source, start, end=None, value=None, unit=None, meta=None):
@@ -685,8 +687,8 @@ def test_daily_aggregates_are_unchanged_for_a_representative_export(tmp_path):
             "unit": "count/min",
             "source": WATCH,
         },
-        {"timestamp": "2026-06-01T06:00:00", "metric": "hrv_ms", "value": 40.0, "unit": "ms", "source": WATCH},
-        {"timestamp": "2026-06-01T06:30:00", "metric": "hrv_ms", "value": 50.0, "unit": "ms", "source": WATCH},
+        {"timestamp": "2026-06-01T06:00:00", "metric": "hrv_ms", "value": 40.0, "unit": "ms", "source": WATCH, **SDNN},
+        {"timestamp": "2026-06-01T06:30:00", "metric": "hrv_ms", "value": 50.0, "unit": "ms", "source": WATCH, **SDNN},
         {"timestamp": "2026-06-01T08:00:00", "metric": "weight_kg", "value": weight, "unit": "kg", "source": WATCH},
         {"timestamp": "2026-06-01T20:00:00", "metric": "weight_kg", "value": 68.0, "unit": "kg", "source": WATCH},
         {

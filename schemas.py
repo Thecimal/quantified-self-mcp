@@ -13,6 +13,32 @@ from pydantic import BaseModel, Field, model_validator
 
 from qs_evidence import ClaimDecision, ClaimTier, EvidenceProfile, combine_decisions, validate_claim_decision
 
+HRV_ALGORITHM_DESCRIPTION = (
+    "hrv_ms only: the one measurement algorithm (sdnn, rmssd or unknown) of every HRV value this result used."
+)
+HRV_COMPATIBILITY_DESCRIPTION = (
+    "hrv_ms only: its measurement algorithms in this range. SDNN and RMSSD are different statistics; when "
+    "compatible is false, no combined HRV statistic was computed."
+)
+INCOMPATIBLE_DESCRIPTION = "Metrics left out because their values in the window mix measurement algorithms."
+
+
+class HrvAlgorithmGroup(BaseModel):
+    hrv_algorithm: str
+    source: str | None = None
+    importer: str | None = None
+    source_field: str | None = None
+    days: int
+    first_date: str
+    last_date: str
+
+
+class StatisticCompatibility(BaseModel):
+    metric: str
+    compatible: bool
+    hrv_algorithms: list[str]
+    groups: list[HrvAlgorithmGroup]
+
 
 class DailyMetricsRow(BaseModel):
     date: str
@@ -95,6 +121,7 @@ class CoverageSummary(BaseModel):
 
 class ReadHealthDataResult(BaseModel):
     range: DateRange
+    hrv_compatibility: StatisticCompatibility | None = Field(default=None, description=HRV_COMPATIBILITY_DESCRIPTION)
     rows: list[DailyMetricsRow]
     truncated: bool
     summary: HealthDataSummary
@@ -120,6 +147,8 @@ class ClearMetricResult(BaseModel):
 
 class MeasurementRow(BaseModel):
     id: int
+    hrv_algorithm: str | None = None
+    source_field: str | None = None
     timestamp: str
     metric: str
     value: float | None  # null for a metric listed in HEALTH_PRIVATE_FIELDS
@@ -146,6 +175,7 @@ class AggregateMeasurementsResult(BaseModel):
 
 class SourceBreakdown(BaseModel):
     source: str | None = None
+    hrv_algorithm: str | None = None
     value: float
     n: int
     latest_timestamp: str
@@ -221,6 +251,10 @@ class DataHealth(BaseModel):
 
 class GetMetricHistoryResult(BaseModel):
     metric: str
+    hrv_compatibility: StatisticCompatibility | None = Field(default=None, description=HRV_COMPATIBILITY_DESCRIPTION)
+    hrv_algorithm_by_date: dict[str, str] | None = Field(
+        default=None, description="hrv_ms only: the measurement algorithm of each point, by date."
+    )
     range: DateRange
     points: list[MetricSeriesPoint]
     evidence: Evidence
@@ -301,6 +335,7 @@ class BaselineStats(BaseModel):
 
 class GetBaselineResult(BaseModel):
     metric: str
+    hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
     range: DateRange
     baseline: BaselineStats
     claim: ClaimEvidence = Field(
@@ -324,6 +359,7 @@ class AnomalyPoint(BaseModel):
 
 class DetectAnomaliesResult(BaseModel):
     metric: str
+    hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
     range: DateRange
     threshold: float
     anomalies: list[AnomalyPoint]
@@ -349,6 +385,7 @@ class TrendStats(BaseModel):
 
 class CalculateTrendResult(BaseModel):
     metric: str
+    hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
     range: DateRange
     trend: TrendStats
     claim: ClaimEvidence = Field(
@@ -365,6 +402,7 @@ class CalculateTrendResult(BaseModel):
 
 class ComparePeriodsResult(BaseModel):
     metric: str
+    hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
     period_a: DateRange
     period_b: DateRange
     period_a_stats: BaselineStats
@@ -390,6 +428,7 @@ class ComparePeriodsResult(BaseModel):
 
 class CorrelationResult(BaseModel):
     metric_a: str
+    hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
     metric_b: str
     lag_days: int
     r: float | None = None
@@ -414,6 +453,7 @@ class CorrelationResult(BaseModel):
 
 class ChangeNote(BaseModel):
     metric: str
+    hrv_algorithm: str | None = None
     kind: str  # "shift" (period-over-period) | "anomaly" | "trend"
     detail: str
     claim: ClaimEvidence = Field(
@@ -427,6 +467,7 @@ class ChangeNote(BaseModel):
 
 class GetRecentChangesResult(BaseModel):
     recent_range: DateRange
+    incompatible_metrics: list[StatisticCompatibility] = Field(default=[], description=INCOMPATIBLE_DESCRIPTION)
     baseline_range: DateRange
     changes: list[ChangeNote]
     data_health: DataHealth | None = Field(
@@ -460,6 +501,8 @@ class ReadWorkoutSessionsResult(BaseModel):
 
 class ExplainMetricChangeResult(BaseModel):
     metric: str
+    hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
+    incompatible_metrics: list[StatisticCompatibility] = Field(default=[], description=INCOMPATIBLE_DESCRIPTION)
     date: str
     value: float | None = None
     baseline_range: DateRange

@@ -10,14 +10,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from import_adapters import ADAPTERS, adapt_fitbit, detect_adapter
 from init_db import init_health_db
-from source_coverage import KNOWN_STATISTICS
 
 REPO = Path(__file__).resolve().parent.parent
 
 
-def test_fitbit_is_registered_and_hrv_statistic_is_rmssd(tmp_path):
+def test_fitbit_is_registered(tmp_path):
+    # HRV algorithm is recorded per field, not per importer: see tests/test_hrv_algorithm_provenance.py.
     assert ADAPTERS["fitbit"] is adapt_fitbit
-    assert KNOWN_STATISTICS[("fitbit", "hrv_ms")] == "rmssd"
     sample = tmp_path / "fitbit.json"
     sample.write_text("[]", encoding="utf-8")
     assert detect_adapter(sample) == "csv"
