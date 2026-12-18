@@ -49,7 +49,7 @@ Then connect your AI client. **Storage and analytics always stay in local SQLite
 
 ### 100% Local AI: LM Studio & Ollama (Zero Cloud Inference)
 
-* **LM Studio:** Open **Program → Install → Edit `mcp.json`** (see [LM Studio Setup Guide](docs/clients/lm-studio.md)) and load any tool-calling model (e.g., Qwen or Llama):
+* **LM Studio:** Open **Program → Install → Edit `mcp.json`** (see [LM Studio Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/lm-studio.md)) and load any tool-calling model (e.g., Qwen or Llama):
 
 ```json
 {
@@ -62,7 +62,7 @@ Then connect your AI client. **Storage and analytics always stay in local SQLite
 }
 ```
 
-* **Ollama + Open WebUI:** Bridge stdio MCP to Open WebUI via `mcpo` (see [Open WebUI Setup Guide](docs/clients/open-webui.md)):
+* **Ollama + Open WebUI:** Bridge stdio MCP to Open WebUI via `mcpo` (see [Open WebUI Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/open-webui.md)):
 
 ```bash
 mcpo --port 8765 -- uvx quantified-self-mcp
@@ -85,12 +85,11 @@ Then add `http://localhost:8765` under **Settings → Tools → Add Tool Server*
 ```
 *(Or point `"command"` to your installed `quantified-self-mcp` binary if installed via pip).*
 
-* **Cursor:** Add to `.cursor/mcp.json` or **Settings → Features → MCP Servers → Add New MCP Server** using the same JSON block above ([Cursor Guide](docs/clients/cursor.md)).
+* **Cursor:** Add to `.cursor/mcp.json` or **Settings → Features → MCP Servers → Add New MCP Server** using the same JSON block above ([Cursor Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/cursor.md)).
 * **Windsurf:** Add the same JSON block to your `mcp_config.json`.
 
-> [!TIP]
-> **Need step-by-step setup for Android Health Connect or Automated Apple Health Sync?**
-> See [Client Guides](docs/clients/) and [Automated Apple Health Sync](docs/apple-health-auto-sync.md).
+> **Tip:** **Need step-by-step setup for Android Health Connect or Automated Apple Health Sync?**
+> See [Client Guides](https://github.com/Thecimal/quantified-self-mcp/tree/main/docs/clients) and [Automated Apple Health Sync](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md).
 
 ---
 
@@ -123,8 +122,7 @@ quantified-self-init-db whoop.json --source whoop  # WHOOP Developer API (v2, sy
 quantified-self-init-db your-health-data.csv       # CSV
 ```
 
-> [!IMPORTANT]
-> **Upgrading from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`, since its source field was never recorded. Re-run the import for each HRV source to restore it; re-imported values replace the old ones. If you import Fitbit data, upgrade to 0.11.1 or later and re-import: it corrects nights that were counted twice.
+> **Important:** **Upgrading from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`, since its source field was never recorded. Re-run the import for each HRV source to restore it; re-imported values replace the old ones. If you import Fitbit data, upgrade to 0.11.1 or later and re-import: it corrects nights that were counted twice.
 
 ### 3. Verify Setup
 
@@ -166,7 +164,7 @@ You can also redact specific sensitive metrics from being exposed to any AI clie
 ```bash
 export HEALTH_PRIVATE_FIELDS=weight_kg,mood
 ```
-*Private field values remain stored in SQLite (in plaintext) for your own records, and are withheld from tool results and analytics. This is a filter on what tools return, not a security boundary: some metadata about private entries (for example when they were logged) can still be visible to a connected client, a misspelled field name disables the protection, and the write tools can still change private metrics. See [SECURITY.md](SECURITY.md).*
+*Private field values remain stored in SQLite (in plaintext) for your own records, and are withheld from tool results and analytics. This is a filter on what tools return, not a security boundary: some metadata about private entries (for example when they were logged) can still be visible to a connected client, a misspelled field name disables the protection, and the write tools can still change private metrics. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).*
 
 **Encryption at rest is optional and off by default.** `health.db` is an ordinary SQLite file unless you set `HEALTH_DB_PASSPHRASE` and install the optional SQLCipher package (`pip install quantified-self-mcp[encryption]`); then the database, its write-ahead log and `quantified-self-backup` files are encrypted. CSV files from `export_health_data_csv` are never encrypted. Full-disk encryption is the recommended baseline either way.
 
@@ -202,10 +200,9 @@ claim: ClaimEvidence
 
 ### HRV: SDNN and RMSSD are never mixed
 
-HRV is always in milliseconds, but providers report different statistics: Apple Health records **SDNN**; WHOOP, Oura and Health Connect's RMSSD record report **RMSSD**. They aren't interchangeable and there is no reliable conversion, so no normalization is attempted. Every HRV value records the algorithm its provider field states (`sdnn`, `rmssd` or `unknown`), and a baseline, trend, anomaly scan, comparison or correlation over a range that mixes them is refused with `incompatible_statistics` rather than computed. A switch from an Apple Watch to an Oura ring therefore can't show up as a "change" in your HRV. See [HRV measurement algorithm](docs/importing.md#hrv-measurement-algorithm).
+HRV is always in milliseconds, but providers report different statistics: Apple Health records **SDNN**; WHOOP, Oura and Health Connect's RMSSD record report **RMSSD**. They aren't interchangeable and there is no reliable conversion, so no normalization is attempted. Every HRV value records the algorithm its provider field states (`sdnn`, `rmssd` or `unknown`), and a baseline, trend, anomaly scan, comparison or correlation over a range that mixes them is refused with `incompatible_statistics` rather than computed. A switch from an Apple Watch to an Oura ring therefore can't show up as a "change" in your HRV. See [HRV measurement algorithm](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md#hrv-measurement-algorithm).
 
-> [!NOTE]
-> The cutoffs in [`qs_evidence/registry.yaml`](qs_evidence/registry.yaml) are conservative engineering heuristics (not clinical criteria). Today, trends, comparisons, correlations, and anomalies cap at `suggestive` (`practical_not_evaluated`) until practical effect-size checking is implemented; only `baseline` can reach `supported`. See [Evidence Thresholds & Claim Tiers](docs/tools.md#evidence-thresholds--claim-tiers) for the exact numbers.
+> **Note:** The cutoffs in [`qs_evidence/registry.yaml`](https://github.com/Thecimal/quantified-self-mcp/blob/main/qs_evidence/registry.yaml) are conservative engineering heuristics (not clinical criteria). Today, trends, comparisons, correlations, and anomalies cap at `suggestive` (`practical_not_evaluated`) until practical effect-size checking is implemented; only `baseline` can reach `supported`. See [Evidence Thresholds & Claim Tiers](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md#evidence-thresholds--claim-tiers) for the exact numbers.
 
 ---
 
@@ -233,7 +230,7 @@ Quantified Self MCP ships with 20 specialized tools spanning raw measurements, l
 
 ### Integration Validation Maturity
 
-Every adapter below is exercised by the test suite against synthetic or vendor-documentation fixtures in `sample_data/`. Only the Fitbit importer has also been checked against real exports ([real-data tests](docs/fixtures.md#real-data-tests)); for every other adapter, treat "works in tests" and "works on your real export" as separate claims. If you have a real export, an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap; see the [adapter validation guide](docs/adapter-validation.md):
+Every adapter below is exercised by the test suite against synthetic or vendor-documentation fixtures in `sample_data/`. Only the Fitbit importer has also been checked against real exports ([real-data tests](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/fixtures.md#real-data-tests)); for every other adapter, treat "works in tests" and "works on your real export" as separate claims. If you have a real export, an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap; see the [adapter validation guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md):
 
 | Integration | Import format | Validation status | Notes |
 | :--- | :--- | :--- | :--- |
@@ -245,20 +242,21 @@ Every adapter below is exercised by the test suite against synthetic or vendor-d
 | **Oura** | API v2 JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures, not the live Oura API |
 | **Health Connect** | JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
 | **Google Fit** | Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
-| **WHOOP** | Developer API v2 JSON | 🧪 Synthetic/fixture-tested, explicitly unverified | Written from WHOOP's published API docs; **not tried against a real account** ([docs/importing.md](docs/importing.md)) |
+| **WHOOP** | Developer API v2 JSON | 🧪 Synthetic/fixture-tested, explicitly unverified | Written from WHOOP's published API docs; **not tried against a real account** ([docs/importing.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md)) |
 | **CSV** | Generic tabular | ➖ N/A (no vendor format to validate) | Correctness depends on your own column mapping, not adapter parsing |
 
 ### Metrics Supported Out of the Box
 
 | Metric | Category | Standard Unit | Notes |
 | :--- | :--- | :--- | :--- |
-| 👟 **Steps** | Activity | count | Summed per day with multi-source deduplication |
-| 😴 **Sleep** | Recovery | hours | Provenance-checked interval handling |
+| 👟 **Steps** | Activity | count | Daily total from one source per day, so two devices are never added together |
+| 😴 **Sleep** | Recovery | hours | Time asleep per night, from one source per day |
 | ❤️ **Resting Heart Rate** | Cardiovascular | bpm | Daily baseline tracking & anomaly detection |
+| 💓 **Heart Rate** | Cardiovascular | bpm | Daily mean, from one source per day |
 | 📈 **HRV** (Heart Rate Variability) | Recovery | ms | HRV is stored in milliseconds with measurement-algorithm provenance. SDNN and RMSSD are distinct statistics and are not interchangeable. Analytics prevent incompatible algorithms from being silently combined. |
-| ⚖️ **Weight & Body Fat** | Measurements | kg / % | High-precision episodic measurement tracking |
-| 🏋️ **Workouts** | Activity | minutes / kcal | Individual workout sessions with sport metadata |
-| 🙂 **Mood** | Wellness | 1-5 scale | Subjective well-being logs |
+| ⚖️ **Weight** | Measurements | kg | Latest reading of the day (lb converted) |
+| 🏋️ **Workouts** | Activity | minutes | Daily workout minutes, plus individual workout sessions (activity, duration, intensity, heart rate) |
+| 🙂 **Mood** | Wellness | 1-10 scale | Subjective well-being logs |
 | 💧 **Water Intake** | Nutrition | ml | Daily fluid tracking |
 
 *The schema is fully extensible with custom metric definitions in `metric_registry.py`.*
@@ -269,12 +267,12 @@ Every adapter below is exercised by the test suite against synthetic or vendor-d
 
 | Client / Assistant | Compatibility | Documentation |
 | :--- | :---: | :--- |
-| **Claude Desktop** | ✅ Official Support | [Claude Desktop Setup Guide](docs/clients/claude-desktop.md) |
-| **Cursor** | ✅ Full Support | [Cursor IDE Setup Guide](docs/clients/cursor.md) |
+| **Claude Desktop** | ✅ Official Support | [Claude Desktop Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/claude-desktop.md) |
+| **Cursor** | ✅ Full Support | [Cursor IDE Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/cursor.md) |
 | **Windsurf** | ✅ Full Support | Configure via `mcp_config.json` |
-| **LM Studio** | ✅ Local AI | [LM Studio Setup Guide](docs/clients/lm-studio.md) |
-| **Open WebUI** | ✅ Self-Hosted | [Open WebUI Setup Guide](docs/clients/open-webui.md) |
-| **Android Health Connect** | ✅ Export & Ingest | [Health Connect Guide](docs/clients/android-health-connect.md) |
+| **LM Studio** | ✅ Local AI | [LM Studio Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/lm-studio.md) |
+| **Open WebUI** | ✅ Self-Hosted | [Open WebUI Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/open-webui.md) |
+| **Android Health Connect** | ✅ Export & Ingest | [Health Connect Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/android-health-connect.md) |
 
 ---
 
@@ -306,14 +304,14 @@ quantified-self-doctor
 
 Deep-dive documentation and technical specs:
 
-* **[Complete Tool Catalog (20 Tools)](docs/tools.md)**
-* **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)** · [HRV measurement algorithms](docs/importing.md#hrv-measurement-algorithm)
-* **[Fixtures & Real-Data Tests](docs/fixtures.md)** · [Adapter Validation Guide](docs/adapter-validation.md) · [Known Limitations](docs/limitations.md)
-* **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](docs/apple-health-auto-sync.md)**
-* **[Client Setup Guides](docs/clients/)**
-* **[Security Policy](SECURITY.md)** · [Threat Model](docs/security/THREAT_MODEL.md) · [Data Flow](docs/security/DATA_FLOW.md) · [Readiness Assessment (internal, not a certification)](docs/security/SECURITY_READINESS.md)
-* **[Contribution Guidelines](CONTRIBUTING.md)**
-* **[Changelog](CHANGELOG.md)**
+* **[Complete Tool Catalog (20 Tools)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md)**
+* **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md)** · [HRV measurement algorithms](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md#hrv-measurement-algorithm)
+* **[Fixtures & Real-Data Tests](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/fixtures.md)** · [Adapter Validation Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md) · [Known Limitations](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/limitations.md)
+* **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md)**
+* **[Client Setup Guides](https://github.com/Thecimal/quantified-self-mcp/tree/main/docs/clients)**
+* **[Security Policy](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md)** · [Threat Model](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/security/THREAT_MODEL.md) · [Data Flow](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/security/DATA_FLOW.md) · [Readiness Assessment (internal, not a certification)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/security/SECURITY_READINESS.md)
+* **[Contribution Guidelines](https://github.com/Thecimal/quantified-self-mcp/blob/main/CONTRIBUTING.md)**
+* **[Changelog](https://github.com/Thecimal/quantified-self-mcp/blob/main/CHANGELOG.md)**
 
 ---
 
@@ -321,14 +319,16 @@ Deep-dive documentation and technical specs:
 
 Contributions are warmly welcomed! We are actively looking for contributions in:
 - New wearable & CGM adapters (Dexcom Clarity CSV, binary Garmin `.fit`)
-- Real-export validation for every adapter except Fitbit (WHOOP v2 has never seen a real account): run an import with `--report` and file an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml). It asks for counts only, never your health values. Found a day that differs from your app? [Import problem](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=adapter-report.yml) takes a sample sanitized with `scripts/sanitize_export.py` ([guide](docs/adapter-validation.md)). Garmin owners: comparing one night's imported HRV with Garmin Connect would show whether its HRV fields are RMSSD.
+- Real-export validation for every adapter except Fitbit (WHOOP v2 has never seen a real account): run an import with `--report` and file an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml). It asks for counts only, never your health values. Found a day that differs from your app? [Import problem](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=adapter-report.yml) takes a sample sanitized with `scripts/sanitize_export.py` ([guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md)). Garmin owners: comparing one night's imported HRV with Garmin Connect would show whether its HRV fields are RMSSD.
 - Practical effect-size / minimum-detectable-change evaluators
 - Shareable automated local sync recipes (iOS `.shortcut` templates, companion collectors)
 
-Please review [`CONTRIBUTING.md`](CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening a pull request.
+Please review [`CONTRIBUTING.md`](https://github.com/Thecimal/quantified-self-mcp/blob/main/CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](https://github.com/Thecimal/quantified-self-mcp/blob/main/CODE_OF_CONDUCT.md) before opening a pull request.
+
+If Quantified Self MCP is useful to you, a ⭐ on [GitHub](https://github.com/Thecimal/quantified-self-mcp) helps other people find it, and an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) from your own export helps make it work for them.
 
 ---
 
 ## 📄 License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](https://github.com/Thecimal/quantified-self-mcp/blob/main/LICENSE).

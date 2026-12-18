@@ -7,6 +7,15 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-19
+
+Documentation and package metadata only; no code changes.
+
+### Changed
+
+- **README corrected and made portable** — the metrics table no longer lists body fat or workout calories (neither is tracked), gives mood's real 1-10 scale, adds heart rate, and describes one-source-per-day resolution instead of "deduplication". Links are absolute and the callouts plain Markdown, so the PyPI page no longer has broken links or literal `[!TIP]` markers.
+- **Package and registry metadata** — a descriptive PyPI summary naming the supported sources, more keywords, classifiers, and Documentation and Discussions links; the MCP Registry description now names Garmin and Fitbit; `llms.txt` describes the claim tiers, source resolution, HRV algorithm handling and real-data testing.
+
 ## [0.11.1] - 2026-12-19
 
 **Upgrading:** if you imported a Fitbit export, re-run the import after upgrading. Some nights were counted twice (see Fixed); re-importing replaces them with the corrected values.

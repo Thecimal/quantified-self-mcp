@@ -1,33 +1,35 @@
 # Quantified Self MCP
 
-Quantified Self MCP is a local-first Model Context Protocol server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, CSV).
+Quantified Self MCP is a local-first Model Context Protocol (MCP) server for personal health exports: Apple Health, Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Android Health Connect, Google Fit, WHOOP (API v2 JSON) and CSV.
 
 ## Purpose
 
-It stores health exports in local SQLite and lets MCP-compatible AI assistants (local models via LM Studio/Ollama, or cloud clients like Claude Desktop/Cursor with field-level redaction) query metrics, device provenance, and data-quality caveats.
+It imports health exports into a local SQLite database and lets MCP-compatible AI assistants (local models via LM Studio or Ollama, or cloud clients such as Claude Desktop, Cursor and Windsurf, with field-level redaction) query daily metrics, raw measurements, device provenance and data-quality caveats.
 
-## Technology
+## What makes it different
 
-- Python
-- FastMCP
-- SQLite
-- Model Context Protocol
+- Every analytical result (baseline, trend, anomalies, period comparison, correlation) carries a claim tier (insufficient, suggestive, detectable_not_meaningful, supported) and the caveats it must state, so an assistant cannot present thin or gappy data as a strong conclusion.
+- One source per metric per day: two devices are never added together, and source changes are reported.
+- HRV records its measurement algorithm (SDNN or RMSSD). The two are different statistics, and analyses never combine them.
+- Storage and analytics stay on your machine; optional encryption at rest (SQLCipher).
+- The Fitbit importer is checked against real exports from 16 people (PMData); the other importers are fixture-tested.
 
-## Features
+## Tools
 
-- Local health data analysis
-- Privacy-first architecture
-- Local SQLite storage
-- MCP-compatible AI integration
+20 MCP tools: daily data, raw measurements, workouts, baselines, trends, anomalies, period comparisons, correlations, recent changes, metric explanations, data freshness and import status.
 
 ## Installation
 
 pip install quantified-self-mcp
+quantified-self-init-db --demo
 
-## Repository
+## Links
 
-https://github.com/Thecimal/quantified-self-mcp
+- Repository: https://github.com/Thecimal/quantified-self-mcp
+- PyPI: https://pypi.org/project/quantified-self-mcp/
+- Tool reference: https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md
+- Import guide: https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md
 
 ## Keywords
 
-MCP, Model Context Protocol, FastMCP, AI agents, personal data, quantified self, health data, privacy-first, local-first.
+MCP, Model Context Protocol, MCP server, FastMCP, AI agents, Claude, quantified self, personal health data, wearables, Apple Health, Garmin, Fitbit, Oura, WHOOP, Health Connect, HRV, sleep, privacy-first, local-first, SQLite.
