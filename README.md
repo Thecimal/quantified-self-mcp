@@ -123,6 +123,9 @@ quantified-self-init-db whoop.json --source whoop  # WHOOP Developer API (v2, sy
 quantified-self-init-db your-health-data.csv       # CSV
 ```
 
+> [!IMPORTANT]
+> **Upgrading from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`, since its source field was never recorded. Re-run the import for each HRV source to restore it; re-imported values replace the old ones. If you import Fitbit data, re-importing also corrects nights that were counted twice (fixed after 0.11.0).
+
 ### 3. Verify Setup
 
 Run the built-in diagnostic tool to verify Python dependencies, schema integrity, and database readiness:
@@ -197,6 +200,10 @@ claim: ClaimEvidence
 * **With Quantified Self MCP Caveats**:
   > *"Your HRV decreased 24% over the last 30 days — though HRV was logged on 71% of days with a 5-day gap, so this is capped at `suggestive` rather than `supported`. (Source: Apple Watch)."*
 
+### HRV: SDNN and RMSSD are never mixed
+
+HRV is always in milliseconds, but providers report different statistics: Apple Health records **SDNN**; WHOOP, Oura and Health Connect's RMSSD record report **RMSSD**. They aren't interchangeable and there is no reliable conversion, so no normalization is attempted. Every HRV value records the algorithm its provider field states (`sdnn`, `rmssd` or `unknown`), and a baseline, trend, anomaly scan, comparison or correlation over a range that mixes them is refused with `incompatible_statistics` rather than computed. A switch from an Apple Watch to an Oura ring therefore can't show up as a "change" in your HRV. See [HRV measurement algorithm](docs/importing.md#hrv-measurement-algorithm).
+
 > [!NOTE]
 > The cutoffs in [`qs_evidence/registry.yaml`](qs_evidence/registry.yaml) are conservative engineering heuristics (not clinical criteria). Today, trends, comparisons, correlations, and anomalies cap at `suggestive` (`practical_not_evaluated`) until practical effect-size checking is implemented; only `baseline` can reach `supported`. See [Evidence Thresholds & Claim Tiers](docs/tools.md#evidence-thresholds--claim-tiers) for the exact numbers.
 
@@ -226,15 +233,15 @@ Quantified Self MCP ships with 20 specialized tools spanning raw measurements, l
 
 ### Integration Validation Maturity
 
-Every adapter below is exercised by the test suite, but **only against synthetic or vendor-documentation fixtures in `sample_data/`** — none has yet been validated against a real exported file or a live account. Treat "works in tests" and "works on your real export" as separate claims until noted otherwise:
+Every adapter below is exercised by the test suite against synthetic or vendor-documentation fixtures in `sample_data/`. Only the Fitbit importer has also been checked against real exports ([real-data tests](docs/fixtures.md#real-data-tests)); for every other adapter, treat "works in tests" and "works on your real export" as separate claims. If you have a real export, an [Import report](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap:
 
 | Integration | Import format | Validation status | Notes |
 | :--- | :--- | :--- | :--- |
 | **Apple Health** | `.zip` / `export.xml` | 🧪 Synthetic/fixture-tested | Stream-parsed via `iterparse`; tests use a generated `export.xml`, not a real device export |
 | **Health Auto Export** | JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/health_auto_export_sample.json` |
 | **HealthSave** | CSV / JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/healthsave_sample.csv`; free exports cover up to 7 days at a time, longer ranges need its one-time Pro purchase |
-| **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; real-account validation wanted (see Contributing) |
-| **Fitbit** | Google Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/fitbit_sample.json`; real-account validation wanted (see Contributing) |
+| **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; HRV from `hrvValue` / `lastNightAvg` is stored as `unknown` (the export doesn't say which statistic it is); real-account validation wanted (see Contributing) |
+| **Fitbit** | Google Takeout JSON / CSV | 🔬 Real-export tested (JSON) | Daily steps, sleep, resting heart rate, heart rate and workouts checked against real Fitbit Versa 2 exports from 16 people ([PMData](https://doi.org/10.1145/3339825.3394926)), which found and fixed repeated sleep logs being counted twice; the newer Takeout CSV summaries are synthetic-tested only |
 | **Oura** | API v2 JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures, not the live Oura API |
 | **Health Connect** | JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
 | **Google Fit** | Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
@@ -300,7 +307,8 @@ quantified-self-doctor
 Deep-dive documentation and technical specs:
 
 * **[Complete Tool Catalog (20 Tools)](docs/tools.md)**
-* **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)**
+* **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)** · [HRV measurement algorithms](docs/importing.md#hrv-measurement-algorithm)
+* **[Fixtures & Real-Data Tests](docs/fixtures.md)** · [Known Limitations](docs/limitations.md)
 * **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](docs/apple-health-auto-sync.md)**
 * **[Client Setup Guides](docs/clients/)**
 * **[Security Policy](SECURITY.md)** · [Threat Model](docs/security/THREAT_MODEL.md) · [Data Flow](docs/security/DATA_FLOW.md) · [Readiness Assessment (internal, not a certification)](docs/security/SECURITY_READINESS.md)
@@ -313,7 +321,7 @@ Deep-dive documentation and technical specs:
 
 Contributions are warmly welcomed! We are actively looking for contributions in:
 - New wearable & CGM adapters (Dexcom Clarity CSV, binary Garmin `.fit`)
-- Real-account validation & fixtures for the WHOOP v2, Fitbit, and Garmin adapters
+- Real-export validation for every adapter except Fitbit (WHOOP v2 has never seen a real account): run an import with `--report` and file an [Import report](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml). It asks for counts only, never your health values. Garmin owners: comparing one night's imported HRV with Garmin Connect would show whether its HRV fields are RMSSD.
 - Practical effect-size / minimum-detectable-change evaluators
 - Shareable automated local sync recipes (iOS `.shortcut` templates, companion collectors)
 
