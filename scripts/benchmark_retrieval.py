@@ -5,8 +5,8 @@ What this measures
 ------------------
 The wall-clock round trip of one `tools/call read_health_data` request made by a
 real MCP client (fastmcp.Client) to this repository's server.py running as a
-separate process over the stdio transport -- the transport Claude Desktop and
-other local clients use. Each measured interval covers: JSON-RPC request
+separate process over the stdio transport -- the transport local desktop MCP
+clients use. Each measured interval covers: JSON-RPC request
 serialization, the write to the server's stdin pipe, the server's request
 dispatch, argument validation, middleware, the tool body (database bootstrap
 check, read-only connection, the SQLite query, building the pydantic result),
