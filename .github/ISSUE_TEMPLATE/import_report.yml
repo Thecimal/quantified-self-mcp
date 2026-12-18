@@ -1,6 +1,6 @@
-name: Import report
-description: Tell us how an import of your own export went, without sharing your health data
-title: "[Import report]: "
+name: Import check (counts only)
+description: Try an importer on your own export and share counts only, never health values
+title: "[Import check]: "
 labels:
   - adapter-validation
 body:
@@ -13,6 +13,9 @@ body:
         **Do not attach or paste your export, your database, or any health values.** The `--report` summary
         below contains counts only. Before pasting it, replace the file name if it identifies you, and remove
         any number from a "Skipping a record" line.
+
+        Found a specific day where a value differs from your app, and willing to share a sanitized sample so it
+        can be fixed? Use [Import problem (sanitized sample)](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=adapter-report.yml) instead.
 
   - type: dropdown
     id: source

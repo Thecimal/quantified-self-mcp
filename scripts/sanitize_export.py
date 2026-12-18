@@ -124,11 +124,7 @@ def sanitize_apple(src: Path, dst: Path, args, days: int) -> Counter:
                 if root is None:
                     root = elem
                 continue
-            if (
-                depth == 2
-                and elem.tag in APPLE_TOP_LEVEL
-                and _wanted(elem, args.types, args.start, args.end)
-            ):
+            if depth == 2 and elem.tag in APPLE_TOP_LEVEL and _wanted(elem, args.types, args.start, args.end):
                 _scrub_apple(elem, days, alias, args.keep_metadata)
                 elem.tail = None
                 out.write(ET.tostring(elem, encoding="unicode") + "\n")
@@ -200,15 +196,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("input", type=Path)
     parser.add_argument("-o", "--output", type=Path, required=True)
-    parser.add_argument("--types", nargs="*", default=[], metavar="TEXT",
-                        help="Apple: keep records whose type contains any TEXT")
+    parser.add_argument(
+        "--types", nargs="*", default=[], metavar="TEXT", help="Apple: keep records whose type contains any TEXT"
+    )
     parser.add_argument("--start", default="", help="Apple: first day kept (YYYY-MM-DD)")
     parser.add_argument("--end", default="", help="Apple: last day kept (YYYY-MM-DD)")
     parser.add_argument("--shift-days", type=int, help="override the random shift")
-    parser.add_argument("--keep-sources", action="store_true",
-                        help="Apple: keep real source names (may contain your name)")
-    parser.add_argument("--keep-metadata", action="store_true",
-                        help="Apple: keep MetadataEntry (e.g. time zone); review it")
+    parser.add_argument(
+        "--keep-sources", action="store_true", help="Apple: keep real source names (may contain your name)"
+    )
+    parser.add_argument(
+        "--keep-metadata", action="store_true", help="Apple: keep MetadataEntry (e.g. time zone); review it"
+    )
     parser.add_argument("--drop-keys", nargs="*", default=[], help="JSON keys to drop")
     parser.add_argument("--drop-columns", nargs="*", default=[], help="CSV columns to drop")
     args = parser.parse_args(argv)
@@ -224,16 +223,14 @@ def main(argv: list[str] | None = None) -> int:
 
     days = pick_shift(args.shift_days)
     if days % 7:
-        print("warning: shift is not a multiple of 7; weekdays will change",
-              file=sys.stderr)
+        print("warning: shift is not a multiple of 7; weekdays will change", file=sys.stderr)
     kept = handler(args.input, args.output, args, days)
 
     print(f"Wrote {args.output}", file=sys.stderr)
     for name, count in kept.most_common():
         print(f"  {count:>8}  {name}", file=sys.stderr)
     print(f"Dates shifted by {days} days. Keep that number private.", file=sys.stderr)
-    print("Read the output before posting: this is best effort, not anonymity.",
-          file=sys.stderr)
+    print("Read the output before posting: this is best effort, not anonymity.", file=sys.stderr)
     return 0
 
 

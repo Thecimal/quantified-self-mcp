@@ -1,5 +1,5 @@
-name: Adapter / import report
-description: An import doesn't match what your source app shows.
+name: Import problem (sanitized sample)
+description: An import doesn't match what your source app shows, with a sanitized sample to reproduce it.
 title: "[adapter] Provider: short summary"
 labels: ["adapter-validation"]
 body:
@@ -9,15 +9,26 @@ body:
         Thanks for helping validate the importers. We only fix problems that
         can be reproduced with a sample.
 
+        **This template asks for health values, and issues are public.** If you
+        only want to check that an import works, use
+        [Import check (counts only)](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) instead: it
+        shares no values.
+
         **Do not attach a full export.** It contains sensitive health data.
         Trim it to a few days of the affected metric and run it through
         `scripts/sanitize_export.py` first (see `docs/adapter-validation.md`).
+        Share only the days that differ.
   - type: dropdown
     id: provider
     attributes:
       label: Provider
       options:
         - Apple Health
+        - Health Auto Export
+        - HealthSave
+        - Garmin
+        - Fitbit
+        - Google Fit
         - WHOOP (API v2)
         - Oura (API v2)
         - Health Connect
@@ -67,7 +78,7 @@ body:
     id: expected
     attributes:
       label: What the source app shows
-      description: Dates and values as shown in the provider's own app.
+      description: Dates and values as shown in the provider's own app, for the few days that differ only.
     validations:
       required: true
   - type: textarea

@@ -233,7 +233,7 @@ Quantified Self MCP ships with 20 specialized tools spanning raw measurements, l
 
 ### Integration Validation Maturity
 
-Every adapter below is exercised by the test suite against synthetic or vendor-documentation fixtures in `sample_data/`. Only the Fitbit importer has also been checked against real exports ([real-data tests](docs/fixtures.md#real-data-tests)); for every other adapter, treat "works in tests" and "works on your real export" as separate claims. If you have a real export, an [Import report](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap:
+Every adapter below is exercised by the test suite against synthetic or vendor-documentation fixtures in `sample_data/`. Only the Fitbit importer has also been checked against real exports ([real-data tests](docs/fixtures.md#real-data-tests)); for every other adapter, treat "works in tests" and "works on your real export" as separate claims. If you have a real export, an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap; see the [adapter validation guide](docs/adapter-validation.md):
 
 | Integration | Import format | Validation status | Notes |
 | :--- | :--- | :--- | :--- |
@@ -308,7 +308,7 @@ Deep-dive documentation and technical specs:
 
 * **[Complete Tool Catalog (20 Tools)](docs/tools.md)**
 * **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](docs/importing.md)** · [HRV measurement algorithms](docs/importing.md#hrv-measurement-algorithm)
-* **[Fixtures & Real-Data Tests](docs/fixtures.md)** · [Known Limitations](docs/limitations.md)
+* **[Fixtures & Real-Data Tests](docs/fixtures.md)** · [Adapter Validation Guide](docs/adapter-validation.md) · [Known Limitations](docs/limitations.md)
 * **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](docs/apple-health-auto-sync.md)**
 * **[Client Setup Guides](docs/clients/)**
 * **[Security Policy](SECURITY.md)** · [Threat Model](docs/security/THREAT_MODEL.md) · [Data Flow](docs/security/DATA_FLOW.md) · [Readiness Assessment (internal, not a certification)](docs/security/SECURITY_READINESS.md)
@@ -321,7 +321,7 @@ Deep-dive documentation and technical specs:
 
 Contributions are warmly welcomed! We are actively looking for contributions in:
 - New wearable & CGM adapters (Dexcom Clarity CSV, binary Garmin `.fit`)
-- Real-export validation for every adapter except Fitbit (WHOOP v2 has never seen a real account): run an import with `--report` and file an [Import report](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml). It asks for counts only, never your health values. Garmin owners: comparing one night's imported HRV with Garmin Connect would show whether its HRV fields are RMSSD.
+- Real-export validation for every adapter except Fitbit (WHOOP v2 has never seen a real account): run an import with `--report` and file an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml). It asks for counts only, never your health values. Found a day that differs from your app? [Import problem](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=adapter-report.yml) takes a sample sanitized with `scripts/sanitize_export.py` ([guide](docs/adapter-validation.md)). Garmin owners: comparing one night's imported HRV with Garmin Connect would show whether its HRV fields are RMSSD.
 - Practical effect-size / minimum-detectable-change evaluators
 - Shareable automated local sync recipes (iOS `.shortcut` templates, companion collectors)
 

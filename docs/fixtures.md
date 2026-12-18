@@ -68,4 +68,6 @@ What PMData has shown so far:
   raw files exactly for every participant.
 
 Only Fitbit has an open dataset in its native export format. For other providers, real exports come from users:
-the **Import report** issue template asks for the `--report` summary, which contains counts, never values.
+the **Import check** issue template asks for the `--report` summary, which contains counts, never values. A
+confirmed mismatch goes in an **Import problem** issue with a sample sanitized by `scripts/sanitize_export.py`;
+see [adapter-validation.md](adapter-validation.md).
