@@ -26,13 +26,25 @@ def _conn(tmp_path):
     return conn
 
 
-def _add(conn, metric, offsets, *, value=1.0, source=None, importer=None, unit=None, source_type=None, hour=12):
+def _add(
+    conn,
+    metric,
+    offsets,
+    *,
+    value=1.0,
+    source=None,
+    importer=None,
+    unit=None,
+    source_type=None,
+    hour=12,
+    hrv_algorithm=None,
+):
     """One measurement per offset (days before TODAY)."""
     for offset in offsets:
         day = TODAY - timedelta(days=offset)
         conn.execute(
-            "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at, "
+            "hrv_algorithm) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 f"{day.isoformat()}T{hour:02d}:00:00",
                 metric,
@@ -42,6 +54,7 @@ def _add(conn, metric, offsets, *, value=1.0, source=None, importer=None, unit=N
                 source_type,
                 importer,
                 "2026-10-01T08:00:00" if importer else None,
+                hrv_algorithm,
             ),
         )
     conn.commit()
@@ -182,8 +195,11 @@ def test_episodic_metric_goes_stale_after_its_own_threshold(tmp_path):
 
 def test_mixed_hrv_statistics_are_flagged_on_rows_and_metric(tmp_path):
     conn = _conn(tmp_path)
-    _add(conn, "hrv_ms", range(0, 60, 2), importer="apple-health", source="Apple Watch", value=40.0)
-    _add(conn, "hrv_ms", range(1, 60, 2), importer="health-connect", value=55.0)
+    # The algorithm each observation records, not the importer's name, is what is compared.
+    _add(
+        conn, "hrv_ms", range(0, 60, 2), importer="apple-health", source="Apple Watch", value=40.0, hrv_algorithm="sdnn"
+    )
+    _add(conn, "hrv_ms", range(1, 60, 2), importer="health-connect", value=55.0, hrv_algorithm="rmssd")
     _import(conn, "apple-health")
     _import(conn, "health-connect")
     report = _report(conn)
@@ -199,7 +215,7 @@ def test_mixed_hrv_statistics_are_flagged_on_rows_and_metric(tmp_path):
 
 def test_single_statistic_is_not_flagged(tmp_path):
     conn = _conn(tmp_path)
-    _add(conn, "hrv_ms", range(60), importer="apple-health", source="Apple Watch", value=40.0)
+    _add(conn, "hrv_ms", range(60), importer="apple-health", source="Apple Watch", value=40.0, hrv_algorithm="sdnn")
     _import(conn, "apple-health")
     metric = _metric(_report(conn), "hrv_ms")
     assert (metric["statistics"], metric["classification"]) == (["sdnn"], "green")

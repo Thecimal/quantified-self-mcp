@@ -18,7 +18,6 @@ sys.path.insert(0, str(REPO))
 
 from import_adapters import ADAPTERS, adapt_whoop, detect_adapter  # noqa: E402
 from init_db import init_health_db  # noqa: E402
-from source_coverage import KNOWN_STATISTICS  # noqa: E402
 
 SAMPLE = REPO / "sample_data" / "whoop_sample.json"
 SLEEP_A = "11111111-1111-4111-8111-111111111111"
@@ -101,9 +100,9 @@ def test_only_time_actually_asleep_counts_not_awake_or_in_bed(tmp_path):
     assert adapt_whoop(path).rows == [{"date": "2026-03-02", "sleep_hours": 1.0}]
 
 
-def test_whoop_is_registered_and_its_hrv_is_known_to_be_rmssd():
+def test_whoop_is_registered():
+    # HRV algorithm is recorded per field, not per importer: see tests/test_hrv_algorithm_provenance.py.
     assert ADAPTERS["whoop"] is adapt_whoop
-    assert KNOWN_STATISTICS[("whoop", "hrv_ms")] == "rmssd"
     assert detect_adapter(SAMPLE) == "csv"  # JSON is never auto-detected: --source whoop is required
 
 

@@ -18,8 +18,10 @@ Not supported: Garmin, Fitbit.
 
 ## Notes
 
-- **HRV:** providers use different algorithms (commonly SDNN vs RMSSD). Values
-  are not comparable across providers; do not mix sources in one trend.
+- **HRV:** providers use different algorithms (commonly SDNN vs RMSSD). Each
+  value records its algorithm, and the analytics refuse to combine SDNN, RMSSD
+  and unknown values in one result. See
+  [HRV measurement algorithm](importing.md#hrv-measurement-algorithm).
 - **Multi-source data:** steps are deduplicated per day and sleep uses
   provenance-checked intervals. See [limitations](limitations.md).
 

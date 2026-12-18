@@ -24,7 +24,7 @@ import sys
 import tempfile
 import unicodedata
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -36,6 +36,7 @@ except ImportError:  # Windows
     fcntl = None  # type: ignore[assignment]
 
 from db import invariant as db_invariant
+from db.aggregation import HRV_ALGORITHMS, HRV_METRIC, KNOWN_HRV_ALGORITHMS
 from ingest import MAX_TEXT_LENGTH
 from metric_registry import METRICS, metric_bounds
 
@@ -343,6 +344,31 @@ def _migrate_v10_stamp_imported_source(conn: sqlite3.Connection) -> None:
     db_invariant.repair(conn)
 
 
+def _migrate_v11_hrv_algorithm_provenance(conn: sqlite3.Connection) -> None:
+    """Give every measurement an hrv_algorithm/source_field column (db_invariant.bootstrap adds them) and mark
+    every existing hrv_ms observation 'unknown'. The algorithm of a stored value cannot be established after
+    the fact: the table never recorded which provider field a value came from, and an importer or device name
+    is not evidence of one (a source can write more than one HRV statistic). Re-importing a source with this
+    release records the algorithm its field states, replacing the unknown rows. The projection is then
+    rebuilt so no day mixes algorithms. Nothing is deleted. Runs its rebuild every time, like v10, so an
+    interrupted run still ends rebuilt."""
+    db_invariant.bootstrap(conn)
+    pending = conn.execute(
+        "SELECT 1 FROM measurements WHERE metric = ? AND hrv_algorithm IS NULL LIMIT 1", (HRV_METRIC,)
+    ).fetchone()
+    if pending:
+        db_invariant.drop_triggers(conn)
+        try:
+            conn.execute(
+                "UPDATE measurements SET hrv_algorithm = 'unknown' WHERE metric = ? AND hrv_algorithm IS NULL",
+                (HRV_METRIC,),
+            )
+            conn.commit()
+        finally:
+            db_invariant.install_triggers(conn)
+    db_invariant.repair(conn)
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "create daily_metrics table", _migrate_v1_create_table),
     (2, "add weight_kg, workout_minutes, mood, water_ml columns", _migrate_v2_add_weight_workout_mood_water),
@@ -365,6 +391,11 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
         10,
         "stamp imported measurements with their importer as source; rebuild the projection",
         _migrate_v10_stamp_imported_source,
+    ),
+    (
+        11,
+        "record hrv_algorithm/source_field per measurement; mark existing HRV unknown; rebuild the projection",
+        _migrate_v11_hrv_algorithm_provenance,
     ),
 ]
 
@@ -721,10 +752,17 @@ def upsert_daily_metric_measurements(conn: sqlite3.Connection, day: str, metrics
                 "DELETE FROM measurements WHERE metric = :metric AND date(timestamp) = :day AND source = :source",
                 {"metric": metric, "day": day, "source": DAILY_LOG_SOURCE},
             )
+            # A manually declared HRV value names no algorithm, so it is stored as unknown.
             conn.execute(
-                "INSERT INTO measurements (timestamp, metric, value, source) "
-                "VALUES (:timestamp, :metric, :value, :source)",
-                {"timestamp": timestamp, "metric": metric, "value": value, "source": DAILY_LOG_SOURCE},
+                "INSERT INTO measurements (timestamp, metric, value, source, hrv_algorithm) "
+                "VALUES (:timestamp, :metric, :value, :source, :hrv_algorithm)",
+                {
+                    "timestamp": timestamp,
+                    "metric": metric,
+                    "value": value,
+                    "source": DAILY_LOG_SOURCE,
+                    "hrv_algorithm": db_invariant.normalize_hrv_algorithm(metric, None),
+                },
             )
         conn.commit()
     except Exception:
@@ -931,27 +969,34 @@ def _import_measurements_locked(
     # A row with no source of its own is stamped with the importer's name, so day totals from two
     # importers stay distinguishable and are resolved by source_priority, rather than being summed
     # together as one unattributed group.
+    # An hrv_ms row's algorithm is normalised here (none named -> 'unknown') so it is part of what is compared:
+    # re-importing a source whose rows were stored as unknown, now that the importer records the algorithm
+    # its field states, replaces them rather than calling them unchanged.
     tagged = [
         {
             **row,
             "source": row.get("source") or importer,
             "importer": importer,
             "imported_at": row.get("imported_at", imported_at),
+            "hrv_algorithm": db_invariant.normalize_hrv_algorithm(row["metric"], row.get("hrv_algorithm")),
+            "source_field": row.get("source_field"),
         }
         for row in rows
     ]
     db_invariant.assert_metrics_supported(conn, tagged)
 
-    def fingerprint(timestamp: Any, value: Any, unit: Any, source: Any, source_type: Any) -> tuple:
-        return (timestamp, None if value is None else float(value), unit, source, source_type)
+    def fingerprint(
+        timestamp: Any, value: Any, unit: Any, source: Any, source_type: Any, algorithm: Any, field: Any
+    ) -> tuple:
+        return (timestamp, None if value is None else float(value), unit, source, source_type, algorithm, field)
 
     incoming: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in tagged:
         incoming.setdefault((row["metric"], row["timestamp"][:10]), []).append(row)
     stored: dict[tuple[str, str], list[tuple]] = {}
     for metric, day, *rest in conn.execute(
-        "SELECT metric, substr(timestamp, 1, 10), timestamp, value, unit, source, source_type "
-        "FROM measurements WHERE importer = ?",
+        "SELECT metric, substr(timestamp, 1, 10), timestamp, value, unit, source, source_type, hrv_algorithm, "
+        "source_field FROM measurements WHERE importer = ?",
         (importer,),
     ):
         stored.setdefault((metric, day), []).append(fingerprint(*rest))
@@ -962,7 +1007,15 @@ def _import_measurements_locked(
     for key, key_rows in incoming.items():
         old = stored.get(key)
         new = [
-            fingerprint(r["timestamp"], r["value"], r.get("unit"), r.get("source"), r.get("source_type"))
+            fingerprint(
+                r["timestamp"],
+                r["value"],
+                r.get("unit"),
+                r.get("source"),
+                r.get("source_type"),
+                r["hrv_algorithm"],
+                r["source_field"],
+            )
             for r in key_rows
         ]
         if old is None:
@@ -1230,6 +1283,8 @@ def insert_measurement(
     source_type: str | None = None,
     importer: str | None = None,
     imported_at: str | None = None,
+    hrv_algorithm: str | None = None,
+    source_field: str | None = None,
 ) -> int:
     """Insert one raw measurement row and return its id.
 
@@ -1244,14 +1299,21 @@ def insert_measurement(
     Requires a writable connection; commits before returning. Raises
     InvalidTimestampError, writing nothing, if SQLite's date() cannot read the
     timestamp: the projection buckets days with date(timestamp), so such a row
-    would be stored but never reach daily_metrics.
+    would be stored but never reach daily_metrics. An hrv_ms row with no
+    hrv_algorithm is stored as 'unknown'; ValueError for an invalid one (see
+    db_invariant.normalize_hrv_algorithm).
     """
+    algorithm = db_invariant.normalize_hrv_algorithm(metric, hrv_algorithm)
     if conn.execute("SELECT date(?)", (timestamp,)).fetchone()[0] is None:
         raise InvalidTimestampError(f"timestamp {timestamp!r} is not a valid ISO 8601 date or datetime")
     cursor = conn.execute(
-        "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at) "
-        "VALUES (:timestamp, :metric, :value, :unit, :source, :source_type, :importer, :imported_at)",
+        "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at, "
+        "hrv_algorithm, source_field) "
+        "VALUES (:timestamp, :metric, :value, :unit, :source, :source_type, :importer, :imported_at, "
+        ":hrv_algorithm, :source_field)",
         {
+            "hrv_algorithm": algorithm,
+            "source_field": source_field,
             "timestamp": timestamp,
             "metric": metric,
             "value": value,
@@ -1317,8 +1379,8 @@ def query_measurements(
     cursor = conn.cursor()
     cursor.row_factory = row_class()
     rows = cursor.execute(
-        f"SELECT id, timestamp, metric, value, unit, source, source_type, importer, imported_at, created_at "
-        f"FROM measurements {where} ORDER BY timestamp DESC LIMIT :limit",
+        f"SELECT id, timestamp, metric, value, unit, source, source_type, importer, imported_at, created_at, "
+        f"hrv_algorithm, source_field FROM measurements {where} ORDER BY timestamp DESC LIMIT :limit",
         params,
     ).fetchall()
     return [dict(row) for row in rows]
@@ -1422,14 +1484,17 @@ def get_metric_provenance(conn: sqlite3.Connection, metric: str, day: str) -> di
     cursor = conn.cursor()
     cursor.row_factory = row_class()
     rows = cursor.execute(
-        "SELECT source, value, timestamp FROM measurements "
+        "SELECT source, value, timestamp, hrv_algorithm FROM measurements "
         "WHERE metric = :metric AND timestamp >= :start AND timestamp < :end",
         {"metric": metric, "start": day, "end": day + "T24:00:00"},
     ).fetchall()
 
-    by_source: dict[str | None, list[tuple[float, str]]] = {}
+    # hrv_ms readings are broken down by (source, algorithm), never averaged across algorithms; every other
+    # metric has a None algorithm, so it is broken down by source exactly as before.
+    by_source: dict[tuple[str | None, str | None], list[tuple[float, str]]] = {}
     for row in rows:
-        by_source.setdefault(row["source"], []).append((row["value"], row["timestamp"]))
+        key = (row["source"], hrv_algorithm_of(metric, row["hrv_algorithm"]))
+        by_source.setdefault(key, []).append((row["value"], row["timestamp"]))
 
     sources: list[dict[str, Any]] = [
         {
@@ -1437,23 +1502,30 @@ def get_metric_provenance(conn: sqlite3.Connection, metric: str, day: str) -> di
             "value": round(sum(v for v, _ts in readings) / len(readings), 2),
             "n": len(readings),
             "latest_timestamp": max(readings, key=lambda pair: pair[1])[1],
+            "hrv_algorithm": algorithm,
         }
-        for source, readings in by_source.items()
+        for (source, algorithm), readings in by_source.items()
     ]
     sources.sort(key=lambda s: int(s["n"]), reverse=True)
 
+    # Sources only disagree about the same statistic: an SDNN and an RMSSD value differing is not a conflict
+    # between sources but two different quantities, so values are compared within one algorithm at a time.
     conflict = False
     defn = METRICS.get(metric)
-    if defn is not None and defn.aggregation == "sum":
-        comparison_values: list[float] = [
-            float(sum(v for v, _ts in readings)) for source, readings in by_source.items() if source is not None
-        ]
-    else:
-        comparison_values = [float(s["value"]) for s in sources if s["source"] is not None]
-
-    if len(comparison_values) > 1:
-        lo, hi = min(comparison_values), max(comparison_values)
-        conflict = lo == 0 or (hi - lo) / lo > CONFLICT_TOLERANCE_PCT
+    for algorithm in {a for _s, a in by_source}:
+        if defn is not None and defn.aggregation == "sum":
+            comparison_values: list[float] = [
+                float(sum(v for v, _ts in readings))
+                for (source, a), readings in by_source.items()
+                if source is not None and a == algorithm
+            ]
+        else:
+            comparison_values = [
+                float(s["value"]) for s in sources if s["source"] is not None and s["hrv_algorithm"] == algorithm
+            ]
+        if len(comparison_values) > 1:
+            lo, hi = min(comparison_values), max(comparison_values)
+            conflict = conflict or lo == 0 or (hi - lo) / lo > CONFLICT_TOLERANCE_PCT
 
     return {"metric": metric, "date": day, "sources": sources, "conflict": conflict}
 
@@ -1504,6 +1576,49 @@ def resolve_source_conflicts(
     return [r for r in rows if r.get("source") == ordered[0]], True
 
 
+def hrv_algorithm_of(metric: str, stored: str | None) -> str | None:
+    """The algorithm an observation counts as: its stored one (NULL read as 'unknown') for hrv_ms, None for
+    every other metric."""
+    if metric != HRV_METRIC:
+        return None
+    return stored if stored in HRV_ALGORITHMS else "unknown"
+
+
+def hrv_statistic_group(row: dict[str, Any]) -> str:
+    """Python twin of db/aggregation.statistic_group_sql for one hrv_ms row: the known algorithm, or 'unknown|'
+    plus the importer and source field an unknown value came from, so unknown values from different fields are
+    never treated as the same statistic."""
+    algorithm = row.get("hrv_algorithm")
+    if algorithm in KNOWN_HRV_ALGORITHMS:
+        return str(algorithm)
+    return f"unknown|{row.get('importer') or ''}|{row.get('source_field') or ''}"
+
+
+def _resolve_statistic_groups(rows: list[dict[str, Any]], priority: list[str] | None) -> list[dict[str, Any]]:
+    """One day's hrv_ms rows reduced to the single (source, statistic group) the projection would aggregate,
+    in the projection's own order (db/aggregation._winner_order_by): ranked source first, then most distinct
+    hours, then latest observation, then source name (a missing source last), then the group. Rows of one
+    algorithm are never kept alongside rows of another."""
+    groups: dict[tuple[str | None, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        groups.setdefault((row.get("source"), hrv_statistic_group(row)), []).append(row)
+    if len(groups) <= 1:
+        return rows
+
+    def stamps(key: tuple[str | None, str]) -> list[str]:
+        return [str(r.get("timestamp") or "") for r in groups[key]]
+
+    def rank(key: tuple[str | None, str]) -> int | None:
+        return priority.index(key[0]) if priority and key[0] in priority else None
+
+    ordered = sorted(groups, key=lambda k: k[1])
+    ordered.sort(key=lambda k: (k[0] is None, k[0] or ""))
+    ordered.sort(key=lambda k: max(stamps(k)), reverse=True)
+    ordered.sort(key=lambda k: len({t[11:13] for t in stamps(k) if t[11:13]}), reverse=True)
+    ordered.sort(key=lambda k: (rank(k) is None, rank(k) or 0))
+    return groups[ordered[0]]
+
+
 def aggregate_measurements_to_daily(
     conn: sqlite3.Connection, day: str, source_priority: list[str] | None = None
 ) -> dict[str, Any]:
@@ -1540,8 +1655,8 @@ def aggregate_measurements_to_daily(
     rows = [
         dict(r)
         for r in cursor.execute(
-            "SELECT metric, value, timestamp, source, imported_at, created_at FROM measurements "
-            "WHERE timestamp >= :start AND timestamp < :end",
+            "SELECT metric, value, timestamp, source, imported_at, created_at, importer, hrv_algorithm, source_field "
+            "FROM measurements WHERE timestamp >= :start AND timestamp < :end",
             {"start": day, "end": day + "T24:00:00"},
         ).fetchall()
     ]
@@ -1556,7 +1671,10 @@ def aggregate_measurements_to_daily(
         if how is None:
             continue
         priority = source_priority or stored_priority.get(metric) or stored_priority.get("*")
-        kept_rows, _conflict = resolve_source_conflicts(metric_rows, priority)
+        if metric == HRV_METRIC:
+            kept_rows = _resolve_statistic_groups(metric_rows, priority)
+        else:
+            kept_rows, _conflict = resolve_source_conflicts(metric_rows, priority)
         values = [(r["value"], r["timestamp"]) for r in kept_rows]
         if how == "sum":
             result[metric] = sum(v for v, _ts in values)
@@ -1596,6 +1714,80 @@ def count_source_conflicts(conn: sqlite3.Connection, metric: str, start: date, e
         if conflict:
             conflicting_days += 1
     return conflicting_days
+
+
+# Metrics whose observations carry a measurement algorithm, so a series of them is only meaningful when every
+# value is the same statistic. hrv_ms is the only one.
+STATISTIC_METRICS = frozenset({HRV_METRIC})
+
+
+def hrv_compatibility_key(algorithm: str, importer: str | None, source: str | None, field: str | None) -> tuple:
+    """Two observations can enter one analytical series only when these keys are equal. A known algorithm is
+    compatible with itself across sources (the same statistic); 'unknown' is compatible only with unknown values
+    of the same provenance (importer, source and source field), since two unknowns may be different statistics."""
+    if algorithm in KNOWN_HRV_ALGORITHMS:
+        return (algorithm,)
+    return ("unknown", importer, source, field)
+
+
+def statistic_compatibility(
+    conn: sqlite3.Connection, metric: str, windows: Sequence[tuple[date, date]]
+) -> dict[str, Any] | None:
+    """Whether every observation of `metric` inside the windows (inclusive day ranges, taken together) is the
+    same statistic, read from the raw measurements -- not only the ones the projection kept -- so a value that
+    lost a source resolution still counts. None for a metric without algorithm semantics (all but hrv_ms).
+
+    Returns {"metric", "compatible", "hrv_algorithms", "groups"}: compatible is False when the windows hold
+    SDNN and RMSSD, a known algorithm and unknown, or unknown values of different provenance (see
+    hrv_compatibility_key); hrv_algorithms is the sorted set of algorithms present; each group is one
+    (algorithm, source, importer, source_field) with its day count and first/last date. No data is compatible,
+    with no groups. Read-only."""
+    if metric not in STATISTIC_METRICS or not windows:
+        return None
+    where = " OR ".join("date(timestamp) BETWEEN ? AND ?" for _ in windows)
+    params: list[Any] = [metric]
+    for start, end in windows:
+        params += [start.isoformat(), end.isoformat()]
+    rows = conn.execute(
+        "SELECT COALESCE(hrv_algorithm, 'unknown') AS algorithm, source, importer, source_field, "
+        "COUNT(DISTINCT date(timestamp)), MIN(date(timestamp)), MAX(date(timestamp)) "
+        f"FROM measurements WHERE metric = ? AND ({where}) "
+        "GROUP BY algorithm, source, importer, source_field",
+        params,
+    ).fetchall()
+    groups = sorted(
+        (
+            {
+                "hrv_algorithm": algorithm if algorithm in HRV_ALGORITHMS else "unknown",
+                "source": source,
+                "importer": importer,
+                "source_field": field,
+                "days": days,
+                "first_date": first,
+                "last_date": last,
+            }
+            for algorithm, source, importer, field, days, first, last in rows
+        ),
+        key=lambda g: (g["hrv_algorithm"], g["source"] or "", g["importer"] or "", g["source_field"] or ""),
+    )
+    keys = {hrv_compatibility_key(g["hrv_algorithm"], g["importer"], g["source"], g["source_field"]) for g in groups}
+    return {
+        "metric": metric,
+        "compatible": len(keys) <= 1,
+        "hrv_algorithms": sorted({g["hrv_algorithm"] for g in groups}),
+        "groups": groups,
+    }
+
+
+def daily_hrv_algorithms(conn: sqlite3.Connection, start: date, end: date) -> dict[str, str]:
+    """{date: algorithm} of each projected hrv_ms day in [start, end] (see daily_metrics.hrv_algorithm)."""
+    return {
+        day: algorithm or "unknown"
+        for day, algorithm in conn.execute(
+            "SELECT date, hrv_algorithm FROM daily_metrics WHERE metric = ? AND date >= ? AND date <= ?",
+            (HRV_METRIC, start.isoformat(), end.isoformat()),
+        )
+    }
 
 
 def projected_source_summary(conn: sqlite3.Connection, metric: str, start: date, end: date) -> dict[str, Any]:

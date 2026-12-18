@@ -109,6 +109,7 @@ def test_ensure_schema_creates_narrow_daily_metrics_projection():
         "resolved_source",
         "source_count",
         "resolution",
+        "hrv_algorithm",
     }
 
 
@@ -243,6 +244,7 @@ def test_ensure_schema_heals_version_for_a_pre_versioning_database():
         "resolved_source",
         "source_count",
         "resolution",
+        "hrv_algorithm",
     }
 
 

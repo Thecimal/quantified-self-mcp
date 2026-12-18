@@ -40,6 +40,7 @@ from logic import (
     numeric_stats,
     parse_date,
     resolve_range,
+    statistic_compatibility,
     upsert_daily_metric_measurements,
     validate_metrics,
 )
@@ -54,6 +55,7 @@ from schemas import (
     LogDailyMetricResult,
     MetricStats,
     ReadHealthDataResult,
+    StatisticCompatibility,
 )
 
 
@@ -135,6 +137,7 @@ def register_health_tools(
         # a private metric would otherwise come back as an all-null row, be counted in days_with_data and
         # coverage, and so reveal when the private metric was logged.
         public_metrics = [m for m in metric_columns if m not in PRIVATE_FIELDS]
+        compatibility: dict[str, StatisticCompatibility] = {}
         try:
             with readonly_connection(db_path) as conn:
                 rows = (
@@ -142,6 +145,10 @@ def register_health_tools(
                     if public_metrics
                     else []
                 )
+                for metric in public_metrics:
+                    found = statistic_compatibility(conn, metric, [(start, end)])
+                    if found is not None:
+                        compatibility[metric] = StatisticCompatibility(**found)
         except db_error_types() as exc:
             logger.error("Database error reading %s: %s", db_path, exc)
             if _is_locked_error(exc):
@@ -156,6 +163,10 @@ def register_health_tools(
 
         truncated = len(rows) > MAX_ROWS_RETURNED
         returned_rows = rows[-MAX_ROWS_RETURNED:] if truncated else rows
+        # The rows are each day's stored value, so they are returned as they are; but a summary averaging HRV
+        # days of different algorithms (SDNN and RMSSD) would be a number that is neither, so it is left null and
+        # hrv_compatibility says why.
+        no_summary = {metric for metric, found in compatibility.items() if not found.compatible}
 
         return ReadHealthDataResult(
             range=DateRange(start_date=start.isoformat(), end_date=end.isoformat()),
@@ -164,11 +175,16 @@ def register_health_tools(
             summary=HealthDataSummary(
                 days_with_data=len(rows),
                 **{
-                    metric: (MetricStats() if metric in PRIVATE_FIELDS else MetricStats(**numeric_stats(rows, metric)))
+                    metric: (
+                        MetricStats()
+                        if metric in PRIVATE_FIELDS or metric in no_summary
+                        else MetricStats(**numeric_stats(rows, metric))
+                    )
                     for metric in metric_columns
                 },
             ),
             coverage=CoverageSummary(**build_coverage_summary(rows, start, end, public_metrics)),
+            hrv_compatibility=compatibility.get("hrv_ms"),
         )
 
     @mcp.tool(

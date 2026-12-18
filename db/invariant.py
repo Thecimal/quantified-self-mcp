@@ -12,13 +12,35 @@ from . import aggregation
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 
+# Columns the projection SQL and triggers read that a table created by an older release lacks. Added here,
+# guarded, rather than only in a numbered migration, because migrations 7, 8 and 10 rebuild the projection
+# with the current SQL before migration 11 runs.
+_MEASUREMENT_STATISTIC_COLUMNS = {"hrv_algorithm": "TEXT", "source_field": "TEXT"}
+_DAILY_METRICS_STATISTIC_COLUMNS = {"hrv_algorithm": "TEXT"}
+
+
+def _ensure_statistic_columns(conn: sqlite3.Connection) -> None:
+    measurement_columns = {row[1] for row in conn.execute("PRAGMA table_info(measurements)")}
+    for name, declaration in _MEASUREMENT_STATISTIC_COLUMNS.items():
+        if name not in measurement_columns:
+            conn.execute(f"ALTER TABLE measurements ADD COLUMN {name} {declaration}")
+    daily_columns = {row[1] for row in conn.execute("PRAGMA table_info(daily_metrics)")}
+    # Only the narrow projection (it has a metric column); a pre-v7 wide table is left as it is.
+    if "metric" in daily_columns:
+        for name, declaration in _DAILY_METRICS_STATISTIC_COLUMNS.items():
+            if name not in daily_columns:
+                conn.execute(f"ALTER TABLE daily_metrics ADD COLUMN {name} {declaration}")
+    conn.commit()
+
+
 def bootstrap(conn: sqlite3.Connection) -> None:
-    """Create tables (if needed) and (re)install the write-path triggers.
-    Safe to call on every app startup — DROP TRIGGER IF EXISTS makes trigger
+    """Create tables (if needed), add the statistic columns an older table lacks, and (re)install the
+    write-path triggers. Safe to call on every app startup — DROP TRIGGER IF EXISTS makes trigger
     installation idempotent. This is the *only* place table/trigger DDL for
     measurements/daily_metrics/aggregation_rules should be issued from, so
     logic.py's ensure_schema calls into this rather than duplicating it."""
     conn.executescript(_SCHEMA_PATH.read_text())
+    _ensure_statistic_columns(conn)
     conn.executescript(aggregation.generate_trigger_sql())
     conn.commit()
 
@@ -94,6 +116,21 @@ def repair(conn: sqlite3.Connection) -> dict:
     return verify(conn)
 
 
+def normalize_hrv_algorithm(metric: str, algorithm: Any) -> str | None:
+    """The hrv_algorithm to store for a row: 'unknown' for an hrv_ms row that names none, the given one if it
+    is one of aggregation.HRV_ALGORITHMS, None for every other metric. Raises ValueError for an unrecognised
+    algorithm, or for one set on a metric other than hrv_ms -- never guesses."""
+    if metric != aggregation.HRV_METRIC:
+        if algorithm is not None:
+            raise ValueError(f"hrv_algorithm applies to {aggregation.HRV_METRIC} only, not {metric!r}")
+        return None
+    if algorithm is None:
+        return "unknown"
+    if algorithm not in aggregation.HRV_ALGORITHMS:
+        raise ValueError(f"hrv_algorithm must be one of {', '.join(aggregation.HRV_ALGORITHMS)}, got {algorithm!r}")
+    return str(algorithm)
+
+
 def assert_metrics_supported(conn: sqlite3.Connection, rows: list[dict[str, Any]]) -> None:
     """Raise ValueError, touching nothing, if any row's metric has no
     aggregation_rules entry."""
@@ -114,7 +151,10 @@ def bulk_insert_measurements(
     daily projection once per inserted row.
 
     Each row must have metric/value/timestamp; unit/source/source_type/
-    importer/imported_at are optional (None if omitted). Every metric is
+    importer/imported_at/hrv_algorithm/source_field are optional (None if
+    omitted; an hrv_ms row with no hrv_algorithm is stored as 'unknown', see
+    normalize_hrv_algorithm, which also rejects an invalid one up front, since
+    the trigger guard is down during the load). Every metric is
     checked against aggregation_rules *before* anything is changed — with
     the triggers down there is no RAISE(ABORT) to catch this mid-batch, so
     the check happens up front in Python instead, and the whole batch is
@@ -136,6 +176,7 @@ def bulk_insert_measurements(
         return repair(conn) if result["status"] == "mismatch" else result
 
     assert_metrics_supported(conn, rows)
+    algorithms = [normalize_hrv_algorithm(row["metric"], row.get("hrv_algorithm")) for row in rows]
 
     drop_triggers(conn)
     try:
@@ -144,8 +185,10 @@ def bulk_insert_measurements(
             if before_insert is not None:
                 before_insert(conn)
             conn.executemany(
-                "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at) "
-                "VALUES (:timestamp, :metric, :value, :unit, :source, :source_type, :importer, :imported_at)",
+                "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at, "
+                "hrv_algorithm, source_field) "
+                "VALUES (:timestamp, :metric, :value, :unit, :source, :source_type, :importer, :imported_at, "
+                ":hrv_algorithm, :source_field)",
                 [
                     {
                         "timestamp": row["timestamp"],
@@ -156,8 +199,10 @@ def bulk_insert_measurements(
                         "source_type": row.get("source_type"),
                         "importer": row.get("importer"),
                         "imported_at": row.get("imported_at"),
+                        "hrv_algorithm": algorithm,
+                        "source_field": row.get("source_field"),
                     }
-                    for row in rows
+                    for row, algorithm in zip(rows, algorithms, strict=True)
                 ],
             )
             conn.commit()

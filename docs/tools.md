@@ -42,6 +42,13 @@ sparse data so the AI assistant does not overstate noisy patterns.
 
 ## 4. Analytics & Longitudinal Intelligence
 
+**HRV algorithms.** `hrv_ms` values carry their measurement algorithm (`sdnn`, `rmssd` or `unknown`). Every tool
+below that computes a result refuses, with error code `incompatible_statistics`, a window whose `hrv_ms` values are
+not one statistic, and computes nothing; on success the result's `hrv_algorithm` names the one algorithm used.
+`get_recent_changes` and `explain_metric_change` leave such a metric out and list it in `incompatible_metrics`;
+`get_metric_history` returns the points with `hrv_algorithm_by_date` and `hrv_compatibility`. See
+[HRV measurement algorithm](importing.md#hrv-measurement-algorithm).
+
 * **`get_baseline(metric, start_date=None, end_date=None)`**
   Compute the mean, median, standard deviation and sample size for a metric over a window (default: the 90 days up
   to `end_date`), annotated with claim strength.

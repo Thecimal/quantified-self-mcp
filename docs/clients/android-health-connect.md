@@ -53,7 +53,7 @@ imported, skipped, and left unsupported.
 | `StepsRecord`                            | `steps`               |
 | `HeartRateRecord`                        | `heart_rate`          |
 | `RestingHeartRateRecord`                 | `resting_heart_rate`  |
-| `HeartRateVariabilityRmssdRecord` / `HeartRateVariabilityRecord` | `hrv_ms` |
+| `HeartRateVariabilityRmssdRecord` / `HeartRateVariabilityRecord` | `hrv_ms` (`rmssd` for the RMSSD record or a `heartRateVariabilityRmssd` field; `unknown` for `HeartRateVariabilityRecord.heartRateVariabilityMillis`) |
 | `WeightRecord`                           | `weight_kg`           |
 | `ExerciseSessionRecord`                  | `workout_minutes`     |
 | `SleepSessionRecord`                     | `sleep_hours`         |

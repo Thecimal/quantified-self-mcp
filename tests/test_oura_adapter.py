@@ -11,7 +11,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from import_adapters import ADAPTERS, adapt_oura, detect_adapter
 from init_db import init_health_db
-from source_coverage import KNOWN_STATISTICS
 
 
 def test_oura_adapter_parses_sleep_and_activity(tmp_path):
@@ -65,9 +64,9 @@ def test_oura_adapter_parses_sleep_and_activity(tmp_path):
     assert metrics["workout_minutes"] == 45
 
 
-def test_oura_is_registered_and_its_hrv_is_known_to_be_rmssd(tmp_path):
+def test_oura_is_registered(tmp_path):
+    # HRV algorithm is recorded per field, not per importer: see tests/test_hrv_algorithm_provenance.py.
     assert ADAPTERS["oura"] is adapt_oura
-    assert KNOWN_STATISTICS[("oura", "hrv_ms")] == "rmssd"
     sample = tmp_path / "sample.json"
     sample.write_text("{}", encoding="utf-8")
     assert detect_adapter(sample) == "csv"  # JSON requires explicit --source oura

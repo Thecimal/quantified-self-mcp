@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from import_adapters import ADAPTERS, RowError, adapt_healthsave
 from init_db import init_health_db
-from source_coverage import KNOWN_STATISTICS
 
 REPO = Path(__file__).resolve().parent.parent
 SAMPLE = REPO / "sample_data" / "healthsave_sample.csv"
@@ -34,9 +33,9 @@ EXPECTED_ROWS = [
 ]
 
 
-def test_healthsave_is_registered_and_hrv_is_sdnn():
+def test_healthsave_is_registered():
+    # HRV algorithm is recorded per field, not per importer: see tests/test_hrv_algorithm_provenance.py.
     assert ADAPTERS["healthsave"] is adapt_healthsave
-    assert KNOWN_STATISTICS[("healthsave", "hrv_ms")] == "sdnn"
 
 
 def test_healthsave_csv_sample_keeps_day_totals_and_prefers_workouts():

@@ -248,7 +248,7 @@ Every adapter below is exercised by the test suite, but **only against synthetic
 | 👟 **Steps** | Activity | count | Summed per day with multi-source deduplication |
 | 😴 **Sleep** | Recovery | hours | Provenance-checked interval handling |
 | ❤️ **Resting Heart Rate** | Cardiovascular | bpm | Daily baseline tracking & anomaly detection |
-| 📈 **HRV** (Heart Rate Variability) | Recovery | ms | RMSSD/SDNN normalized |
+| 📈 **HRV** (Heart Rate Variability) | Recovery | ms | HRV is stored in milliseconds with measurement-algorithm provenance. SDNN and RMSSD are distinct statistics and are not interchangeable. Analytics prevent incompatible algorithms from being silently combined. |
 | ⚖️ **Weight & Body Fat** | Measurements | kg / % | High-precision episodic measurement tracking |
 | 🏋️ **Workouts** | Activity | minutes / kcal | Individual workout sessions with sport metadata |
 | 🙂 **Mood** | Wellness | 1-5 scale | Subjective well-being logs |

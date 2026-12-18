@@ -124,9 +124,14 @@ async def test_read_health_data_values_gaps_evidence_and_schema(tmp_path):
 
     # --- response contract: top-level keys match the advertised output schema and re-validate as the model ---
     assert (
-        set(payload) == set(tool.output_schema["properties"]) == {"range", "rows", "truncated", "summary", "coverage"}
+        set(payload)
+        == set(tool.output_schema["properties"])
+        == {"range", "rows", "truncated", "summary", "coverage", "hrv_compatibility"}
     )
     assert ReadHealthDataResult.model_validate(payload).model_dump() == payload
+    # HRV logged with log_daily_metric names no algorithm: one provenance, so compatible, and labelled unknown.
+    assert payload["hrv_compatibility"]["compatible"] is True
+    assert payload["hrv_compatibility"]["hrv_algorithms"] == ["unknown"]
     assert payload["range"] == WINDOW
     assert payload["truncated"] is False
 
