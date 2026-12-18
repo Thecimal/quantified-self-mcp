@@ -7,6 +7,15 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Added
+
+- **Real-data tests for the Fitbit importer** — `tests/test_real_data_pmdata.py` checks the importer against PMData's real Fitbit exports from 16 people, recomputing every daily value from the raw files independently of the importer. The data is not in the repository (`license.txt` says CC BY-NC 4.0, and it is real health data): `scripts/fetch_pmdata.py` downloads it outside the checkout, and the tests are skipped unless `QS_PMDATA_DIR` is set. See [docs/fixtures.md](docs/fixtures.md#real-data-tests).
+- **Import report issue template** — for testing an importer on your own export by sharing the `--report` summary (counts only), never health values.
+
+### Fixed
+
+- **Fitbit sleep logs repeated in an export are counted once** — real Fitbit exports list some sleep logs twice under the same `logId` (identical except for the rolling `thirtyDayAvgMinutes`), and `--source fitbit` added both, doubling the night (one real night became 24.4 h). A log whose measured fields repeat is now counted once; one whose fields differ under the same `logId` keeps both, with a warning. Sleep minutes are also no longer rounded per log before adding, which lost up to 0.01 h per extra log. Re-import a Fitbit export to correct stored nights.
+
 ## [0.11.0] - 2026-12-18
 
 **Upgrading:** this release migrates the database (schema version 11) and marks every HRV value already stored as `unknown`, since the field it came from was never recorded. Re-run the import for each HRV source so each value records its measurement algorithm; until then, HRV from more than one source cannot be analysed together and the analysis tools return `incompatible_statistics` for it. Once migrated, a database is left as it is by 0.10.x.

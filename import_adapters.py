@@ -2357,6 +2357,13 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
 
     All observations are validated through the canonical ingestion contract
     (ingest.normalize_batch) before daily aggregation, with source "Fitbit".
+
+    Real Fitbit exports repeat some sleep logs: the same logId appears in two files, identical except for
+    Fitbit's rolling `thirtyDayAvgMinutes` figures. A sleep log whose measured fields (night, start, end,
+    minutes asleep) repeat under its logId is counted once, so a night is not doubled. If those fields differ
+    under one logId, both are kept, with a warning, since which version is right cannot be told from the file
+    (the same policy as Apple Health). Minutes asleep are converted to hours without rounding each log, so a
+    night split across several logs adds up exactly.
     """
     csv_texts, json_payloads = _iter_export_files(path, _FITBIT_SOURCE)
     if not csv_texts and not json_payloads:
@@ -2367,6 +2374,10 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
     skipped = 0
     unsupported_types: defaultdict[str, int] = defaultdict(int)
     next_rec_idx = 0
+    # logId -> the measured fields of the first copy seen; see the docstring.
+    seen_sleep_logs: dict[Any, tuple[Any, ...]] = {}
+    conflicting_sleep_ids: set[str] = set()
+    repeated_sleep_logs = 0
 
     def queue_obs(
         rec_idx: int,
@@ -2407,6 +2418,22 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
                     mins_asleep = _finite_float(rec["minutesAsleep"], f"{name} minutesAsleep")
                     if mins_asleep <= 0:
                         continue
+                    log_id = rec.get("logId")
+                    if log_id is not None:
+                        measured = (day, rec.get("startTime"), rec.get("endTime"), mins_asleep)
+                        first = seen_sleep_logs.setdefault(log_id, measured)
+                        if first is not measured:
+                            if first == measured:
+                                repeated_sleep_logs += 1
+                                continue
+                            rid = _fitbit_record_id("sleep", log_id)
+                            if rid is not None:
+                                conflicting_sleep_ids.add(rid)
+                            print(
+                                f"Warning: {name} has sleep log {log_id!r} more than once with different "
+                                "content; keeping both.",
+                                file=sys.stderr,
+                            )
                     end_raw = rec.get("endTime")
                     ts, tz = (
                         _parse_wall_datetime(end_raw, f"{name} endTime")
@@ -2419,10 +2446,10 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
                         rec_idx,
                         "sleep_hours",
                         ts,
-                        round(mins_asleep / 60.0, 2),
+                        mins_asleep / 60.0,
                         "h",
                         tz=tz,
-                        record_id=_fitbit_record_id("sleep", rec.get("logId")),
+                        record_id=_fitbit_record_id("sleep", log_id),
                     )
                     continue
 
@@ -2569,6 +2596,13 @@ def adapt_fitbit(path: Path) -> AdaptedImport:
 
     if not pending_raws and skipped == 0:
         raise RowError(f"no recognized Fitbit records found in {path}")
+
+    # An id shared by two versions of a sleep log does not identify either of them.
+    for raw in pending_raws:
+        if raw["source_record_id"] in conflicting_sleep_ids:
+            raw["source_record_id"] = None
+    if repeated_sleep_logs:
+        print(f"Note: {path} repeats {repeated_sleep_logs} sleep log(s); each was counted once.", file=sys.stderr)
 
     return _finalize_canonical_import(pending_raws, pending_indices, skipped, dict(unsupported_types), "Fitbit", path)
 

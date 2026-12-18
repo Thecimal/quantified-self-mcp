@@ -1,0 +1,76 @@
+name: Import report
+description: Tell us how an import of your own export went, without sharing your health data
+title: "[Import report]: "
+labels:
+  - import-report
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing an importer on a real export. Real exports find problems synthetic test data
+        cannot (the Fitbit importer counted repeated sleep logs twice until real data showed it).
+
+        **Do not attach or paste your export, your database, or any health values.** The `--report` summary
+        below contains counts only. Before pasting it, replace the file name if it identifies you, and remove
+        any number from a "Skipping a record" line.
+
+  - type: dropdown
+    id: source
+    attributes:
+      label: Which importer?
+      options:
+        - apple-health
+        - health-connect
+        - fitbit
+        - garmin
+        - google-fit
+        - oura
+        - whoop
+        - health-auto-export
+        - healthsave
+        - csv
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Device or app, and roughly how old the export is
+      placeholder: e.g. Garmin Forerunner 265, export from 2026-11
+
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of the import with --report
+      description: |
+        Run the import into a throwaway database, for example
+        `quantified-self-init-db <export> --source <importer> --report --db-path /tmp/test.db`,
+        and paste the summary from "IMPORT COMPLETE" onwards.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: skipped
+    attributes:
+      label: Skip and warning messages (numbers removed)
+      description: |
+        The "Skipping a record ..." and "Warning: ..." lines, with every value and file path removed.
+        Just the kinds of message and how often each appears is enough.
+      render: text
+
+  - type: textarea
+    id: looks-wrong
+    attributes:
+      label: Does anything look wrong?
+      description: |
+        For example: a metric your device records is missing, a day count is far off, or a daily total
+        (steps, sleep hours) differs from what the vendor's app shows. Say how far off, not the values.
+
+  - type: input
+    id: version
+    attributes:
+      label: Quantified Self MCP version
+      placeholder: output of quantified-self-mcp --version
+    validations:
+      required: true
