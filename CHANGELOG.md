@@ -7,6 +7,10 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-19
+
+**Upgrading:** if you imported a Fitbit export, re-run the import after upgrading. Some nights were counted twice (see Fixed); re-importing replaces them with the corrected values.
+
 ### Added
 
 - **Real-data tests for the Fitbit importer** — `tests/test_real_data_pmdata.py` checks the importer against PMData's real Fitbit exports from 16 people, recomputing every daily value from the raw files independently of the importer. The data is not in the repository (`license.txt` says CC BY-NC 4.0, and it is real health data): `scripts/fetch_pmdata.py` downloads it outside the checkout, and the tests are skipped unless `QS_PMDATA_DIR` is set. See [docs/fixtures.md](docs/fixtures.md#real-data-tests).
