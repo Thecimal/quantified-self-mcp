@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quantified-self-mcp"
-version = "0.11.1"
-description = "Local MCP server for personal health data"
+version = "0.11.2"
+description = "Local-first MCP server for Apple Health, Garmin, Fitbit, Oura, WHOOP and Health Connect data, with evidence-aware analytics"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {file = "LICENSE"}
@@ -15,15 +15,36 @@ authors = [
 ]
 keywords = [
     "mcp",
+    "mcp-server",
     "model-context-protocol",
     "fastmcp",
     "health",
+    "health-data",
     "quantified-self",
     "local-first",
     "privacy",
+    "apple-health",
+    "garmin",
+    "fitbit",
+    "oura",
+    "whoop",
+    "health-connect",
+    "wearables",
+    "hrv",
+    "sleep",
+    "claude",
+    "llm",
 ]
 
 classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Information Analysis",
+    "Topic :: Utilities",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -43,6 +64,8 @@ Homepage = "https://github.com/Thecimal/quantified-self-mcp"
 Repository = "https://github.com/Thecimal/quantified-self-mcp"
 Issues = "https://github.com/Thecimal/quantified-self-mcp/issues"
 Changelog = "https://github.com/Thecimal/quantified-self-mcp/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/Thecimal/quantified-self-mcp/tree/main/docs"
+Discussions = "https://github.com/Thecimal/quantified-self-mcp/discussions"
 
 [project.optional-dependencies]
 # See logic.py's "Database encryption" section and README.md. Not needed
