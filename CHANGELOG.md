@@ -7,6 +7,14 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-18
+
+**Upgrading:** this release migrates the database (schema version 11) and marks every HRV value already stored as `unknown`, since the field it came from was never recorded. Re-run the import for each HRV source so each value records its measurement algorithm; until then, HRV from more than one source cannot be analysed together and the analysis tools return `incompatible_statistics` for it. Once migrated, a database is left as it is by 0.10.x.
+
+### Added
+
+- **Reproducible retrieval benchmark** — `scripts/benchmark_retrieval.py` measures `read_health_data` over a real MCP stdio session against an isolated `--demo` database, checks every response against independent read-only SQLite queries, and writes JSON and Markdown reports (`eval/benchmarks/retrieval/`, `tests/test_benchmark_retrieval.py`).
+
 ### Fixed
 
 - **SDNN and RMSSD HRV are no longer combined (P0)** — `hrv_ms` held SDNN (Apple Health and the HealthKit-based apps) and RMSSD (WHOOP, Oura, Health Connect) under one name, and every analysis treated them as one series: a device switch read as a change in HRV, and a baseline, trend, anomaly scan, comparison or correlation could average two different statistics. The daily projection could also average both into one day's value when one source name carried both. The existing `mixed_statistics` flag only reported this afterwards, in the source-coverage matrix, from a per-importer guess; it never stopped a calculation. Now:
