@@ -10,7 +10,7 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 ### Added
 
 - **Real-data tests for the Fitbit importer** — `tests/test_real_data_pmdata.py` checks the importer against PMData's real Fitbit exports from 16 people, recomputing every daily value from the raw files independently of the importer. The data is not in the repository (`license.txt` says CC BY-NC 4.0, and it is real health data): `scripts/fetch_pmdata.py` downloads it outside the checkout, and the tests are skipped unless `QS_PMDATA_DIR` is set. See [docs/fixtures.md](docs/fixtures.md#real-data-tests).
-- **Import report issue template** — for testing an importer on your own export by sharing the `--report` summary (counts only), never health values.
+- **Adapter validation tooling** — two issue templates: *Import check* shares only the `--report` summary of an import (counts, never health values); *Import problem* reports a confirmed mismatch with a sample trimmed and sanitized by the new `scripts/sanitize_export.py` (shifts dates by whole weeks, renames sources, pseudonymizes record ids, drops device and personal fields; best effort, not anonymity). The procedure is in [docs/adapter-validation.md](docs/adapter-validation.md).
 
 ### Fixed
 
