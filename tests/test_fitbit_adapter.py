@@ -110,3 +110,51 @@ def test_fitbit_end_to_end_init_db(tmp_path):
         assert sources == ["Fitbit"]
     finally:
         conn.close()
+
+
+def _sleep_log(log_id, day, start, end, minutes, thirty_day_avg=0):
+    """A Fitbit sleep log in the shape real exports use (field names from PMData's sleep.json)."""
+    return {
+        "logId": log_id,
+        "dateOfSleep": day,
+        "startTime": start,
+        "endTime": end,
+        "minutesAsleep": minutes,
+        "type": "stages",
+        "levels": {"summary": {"deep": {"minutes": 40, "thirtyDayAvgMinutes": thirty_day_avg}}},
+    }
+
+
+def _sleep_file(tmp_path, logs):
+    path = tmp_path / "sleep.json"
+    path.write_text(json.dumps(logs), encoding="utf-8")
+    return path
+
+
+def test_a_sleep_log_repeated_in_the_export_counts_once(tmp_path, capsys):
+    # Real exports repeat some logs (same logId, in two monthly files), differing only in Fitbit's rolling
+    # thirtyDayAvgMinutes. Counting both doubled the night: 12.2 h became 24.4 h in one real export.
+    first = _sleep_log(9001, "2026-03-02", "2026-03-02 01:00:00", "2026-03-02T09:00:00.000", 420, 0)
+    again = _sleep_log(9001, "2026-03-02", "2026-03-02 01:00:00", "2026-03-02T09:00:00.000", 420, 55)
+    res = adapt_fitbit(_sleep_file(tmp_path, [first, again]))
+    assert res.rows == [{"date": "2026-03-02", "sleep_hours": 7.0}]
+    assert res.skipped == 0
+    assert [r.source_record_id for r in res.canonical_records] == ["Fitbit/sleep:9001"]
+    assert "repeats 1 sleep log(s); each was counted once" in capsys.readouterr().err
+
+
+def test_a_sleep_log_id_with_different_measurements_keeps_both_and_warns(tmp_path, capsys):
+    a = _sleep_log(9002, "2026-03-03", "2026-03-03 00:00:00", "2026-03-03T06:00:00.000", 300)
+    b = _sleep_log(9002, "2026-03-03", "2026-03-03 00:00:00", "2026-03-03T07:00:00.000", 360)
+    res = adapt_fitbit(_sleep_file(tmp_path, [a, b]))
+    assert res.rows == [{"date": "2026-03-03", "sleep_hours": 11.0}]  # which version is right cannot be told
+    assert [r.source_record_id for r in res.canonical_records] == [None, None]  # the id names neither
+    assert "sleep log 9002 more than once with different content" in capsys.readouterr().err
+
+
+def test_a_night_split_across_logs_adds_up_exactly(tmp_path):
+    # Rounding each log to 0.01 h before adding lost up to 0.01 h per extra log: 3 x 20 min gave 0.99 h.
+    logs = [
+        _sleep_log(9100 + i, "2026-03-04", f"2026-03-04 0{i}:00:00", f"2026-03-04T0{i}:20:00.000", 20) for i in range(3)
+    ]
+    assert adapt_fitbit(_sleep_file(tmp_path, logs)).rows == [{"date": "2026-03-04", "sleep_hours": 1.0}]
