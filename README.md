@@ -124,7 +124,7 @@ quantified-self-init-db your-health-data.csv       # CSV
 ```
 
 > [!IMPORTANT]
-> **Upgrading from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`, since its source field was never recorded. Re-run the import for each HRV source to restore it; re-imported values replace the old ones. If you import Fitbit data, re-importing also corrects nights that were counted twice (fixed after 0.11.0).
+> **Upgrading from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`, since its source field was never recorded. Re-run the import for each HRV source to restore it; re-imported values replace the old ones. If you import Fitbit data, upgrade to 0.11.1 or later and re-import: it corrects nights that were counted twice.
 
 ### 3. Verify Setup
 

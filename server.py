@@ -64,7 +64,7 @@ from fastmcp import settings as fastmcp_settings
 from fastmcp.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
 
-__version__ = "0.11.0"
+__version__ = "0.11.1"
 
 from analytics import (
     Point,
