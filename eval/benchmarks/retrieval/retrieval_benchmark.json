@@ -1,0 +1,1976 @@
+{
+  "schema_version": 1,
+  "generated_at_utc": "2026-12-18T17:48:48Z",
+  "overall_pass": true,
+  "configuration": {
+    "tool": "read_health_data",
+    "transport": "stdio: fastmcp.Client + StdioTransport, server.py as a subprocess",
+    "client_call": "Client.call_tool_mcp",
+    "warmup": 10,
+    "iterations": 100,
+    "call_timeout_s": 30.0,
+    "startup_timeout_s": 60.0,
+    "window_days": 30,
+    "start_date": "2026-11-03",
+    "end_date": "2026-12-02",
+    "percentile_method": "linear interpolation between closest ranks (Hyndman & Fan type 7, numpy's default)",
+    "units": "milliseconds"
+  },
+  "environment": {
+    "hardware": {
+      "cpu_model": "Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz",
+      "logical_cores": 12,
+      "ram_bytes": 16095838208,
+      "ram_gib": 14.99,
+      "machine": "x86_64",
+      "cpu0_scaling_governor": "powersave",
+      "load_average_at_start": [
+        1.11,
+        0.99,
+        0.79
+      ]
+    },
+    "software": {
+      "os": "Linux",
+      "os_pretty_name": "Ubuntu 26.04.1 LTS",
+      "kernel": "7.0.0-48-generic",
+      "python_version": "3.14.4",
+      "python_implementation": "CPython",
+      "sqlite_version": "3.46.1",
+      "sqlite_version_note": "Library linked into this interpreter; the server subprocess runs on the same one.",
+      "fastmcp_version": "4.2.7",
+      "mcp_version": "2.3.0",
+      "pydantic_version": "2.14.4"
+    },
+    "project": {
+      "package_version": "0.10.1",
+      "git_commit": "f75eaaf1260ebc896db8ef3e1a3932b076fe3edb",
+      "git_branch": "main",
+      "git_tracked_changes": false
+    },
+    "clock": {
+      "function": "time.perf_counter_ns",
+      "implementation": "clock_gettime(CLOCK_MONOTONIC)",
+      "monotonic": true,
+      "resolution_s": 1e-09
+    }
+  },
+  "seeding": {
+    "command": "init_db.py --demo --db-path <tmp>/health.db",
+    "exit_code": 0,
+    "duration_ms": 128.921
+  },
+  "dataset": {
+    "measurements_rows": 402,
+    "daily_metrics_rows": 402,
+    "daily_metrics_rows_per_metric": {
+      "mood": 57,
+      "resting_heart_rate": 60,
+      "sleep_hours": 60,
+      "steps": 60,
+      "water_ml": 52,
+      "weight_kg": 55,
+      "workout_minutes": 58
+    },
+    "date_range": {
+      "first": "2026-10-19",
+      "last": "2026-12-17",
+      "distinct_dates": 60,
+      "calendar_days": 60
+    },
+    "measurement_date_range": {
+      "first": "2026-10-19",
+      "last": "2026-12-17"
+    },
+    "imports": [
+      {
+        "importer": "csv",
+        "status": "succeeded",
+        "rows_loaded": 60,
+        "measurements_written": 402
+      }
+    ],
+    "file_sizes_before": {
+      "db_bytes": 208896,
+      "wal_bytes": null,
+      "shm_bytes": null
+    },
+    "file_sizes_after": {
+      "db_bytes": 208896,
+      "wal_bytes": 0,
+      "shm_bytes": 32768
+    }
+  },
+  "fixture": {
+    "generator": "sample_data.generate_sample_data.generate_rows",
+    "seed": 42,
+    "days": 60,
+    "first_day": "2026-10-19",
+    "expected_values": 402,
+    "stored_values": 402,
+    "missing_from_db": [],
+    "unexpected_in_db": [],
+    "differing_values": [],
+    "matches_generator": true,
+    "dataset_sha256_by_day_index": "fc408cc5de76adae0d8dbb2ae909fcb62bdee61c7b4ca46e3bdb0c6e5ec39911"
+  },
+  "isolation": {
+    "method": "stat() of default personal database paths (and -wal/-shm/-journal) before and after; never opened",
+    "personal_db_paths_checked": 2,
+    "personal_db_untouched": true,
+    "temp_dir_removed": true,
+    "subprocess_env_keys": [
+      "HEALTH_DB_PATH",
+      "HOME",
+      "LANG",
+      "PATH",
+      "PYTHONUNBUFFERED"
+    ]
+  },
+  "mcp_tool_latency": {
+    "description": "Client-observed stdio round trip of tools/call read_health_data, default server configuration. Headline figure.",
+    "server_info": {
+      "name": "Quantified Self",
+      "version": "4.2.7",
+      "protocol_version": "2026-07-28"
+    },
+    "tool": {
+      "listed": true,
+      "read_only_hint": true,
+      "tools_listed": 20
+    },
+    "startup": {
+      "spawn_to_initialized_ms": 920.142,
+      "first_list_tools_ms": 247.075,
+      "shutdown_ms": 245.49
+    },
+    "server_stderr": {
+      "lines": 23,
+      "warning_lines": 0,
+      "error_lines": 0
+    },
+    "evaluation": {
+      "metrics_compared": [
+        "heart_rate",
+        "hrv_ms",
+        "mood",
+        "resting_heart_rate",
+        "sleep_hours",
+        "steps",
+        "water_ml",
+        "weight_kg",
+        "workout_minutes"
+      ],
+      "failing_comparisons": [],
+      "responses_checked": 110,
+      "responses_matching_ground_truth": 110,
+      "measured_status_counts": {
+        "ok": 100
+      },
+      "latency_successful_calls": {
+        "n": 100,
+        "min_ms": 10.15,
+        "max_ms": 12.456,
+        "mean_ms": 10.571,
+        "median_ms": 10.408,
+        "p95_ms": 11.569,
+        "stdev_ms": 0.441
+      },
+      "latency_all_measured_attempts": {
+        "n": 100,
+        "min_ms": 10.15,
+        "max_ms": 12.456,
+        "mean_ms": 10.571,
+        "median_ms": 10.408,
+        "p95_ms": 11.569,
+        "stdev_ms": 0.441
+      },
+      "latency_warmup_calls": {
+        "n": 10,
+        "min_ms": 10.128,
+        "max_ms": 81.193,
+        "mean_ms": 17.546,
+        "median_ms": 10.416,
+        "p95_ms": 49.609,
+        "stdev_ms": 22.365
+      }
+    },
+    "warmup_calls": [
+      {
+        "index": 0,
+        "status": "ok",
+        "latency_ms": 81.193,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 1,
+        "status": "ok",
+        "latency_ms": 11.006,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 2,
+        "status": "ok",
+        "latency_ms": 10.425,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 3,
+        "status": "ok",
+        "latency_ms": 10.608,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 4,
+        "status": "ok",
+        "latency_ms": 10.978,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 5,
+        "status": "ok",
+        "latency_ms": 10.407,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 6,
+        "status": "ok",
+        "latency_ms": 10.379,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 7,
+        "status": "ok",
+        "latency_ms": 10.203,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 8,
+        "status": "ok",
+        "latency_ms": 10.128,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 9,
+        "status": "ok",
+        "latency_ms": 10.136,
+        "matches_ground_truth": true,
+        "error": null
+      }
+    ],
+    "measured_calls": [
+      {
+        "index": 0,
+        "status": "ok",
+        "latency_ms": 10.313,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 1,
+        "status": "ok",
+        "latency_ms": 10.217,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 2,
+        "status": "ok",
+        "latency_ms": 11.486,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 3,
+        "status": "ok",
+        "latency_ms": 10.485,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 4,
+        "status": "ok",
+        "latency_ms": 10.489,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 5,
+        "status": "ok",
+        "latency_ms": 10.64,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 6,
+        "status": "ok",
+        "latency_ms": 10.382,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 7,
+        "status": "ok",
+        "latency_ms": 10.506,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 8,
+        "status": "ok",
+        "latency_ms": 10.565,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 9,
+        "status": "ok",
+        "latency_ms": 10.362,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 10,
+        "status": "ok",
+        "latency_ms": 10.181,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 11,
+        "status": "ok",
+        "latency_ms": 10.74,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 12,
+        "status": "ok",
+        "latency_ms": 10.681,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 13,
+        "status": "ok",
+        "latency_ms": 10.821,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 14,
+        "status": "ok",
+        "latency_ms": 10.727,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 15,
+        "status": "ok",
+        "latency_ms": 10.511,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 16,
+        "status": "ok",
+        "latency_ms": 10.599,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 17,
+        "status": "ok",
+        "latency_ms": 10.476,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 18,
+        "status": "ok",
+        "latency_ms": 11.379,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 19,
+        "status": "ok",
+        "latency_ms": 10.826,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 20,
+        "status": "ok",
+        "latency_ms": 11.482,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 21,
+        "status": "ok",
+        "latency_ms": 11.577,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 22,
+        "status": "ok",
+        "latency_ms": 10.73,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 23,
+        "status": "ok",
+        "latency_ms": 10.921,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 24,
+        "status": "ok",
+        "latency_ms": 10.532,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 25,
+        "status": "ok",
+        "latency_ms": 10.531,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 26,
+        "status": "ok",
+        "latency_ms": 12.0,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 27,
+        "status": "ok",
+        "latency_ms": 10.403,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 28,
+        "status": "ok",
+        "latency_ms": 10.395,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 29,
+        "status": "ok",
+        "latency_ms": 12.456,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 30,
+        "status": "ok",
+        "latency_ms": 10.223,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 31,
+        "status": "ok",
+        "latency_ms": 10.908,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 32,
+        "status": "ok",
+        "latency_ms": 10.24,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 33,
+        "status": "ok",
+        "latency_ms": 10.267,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 34,
+        "status": "ok",
+        "latency_ms": 10.412,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 35,
+        "status": "ok",
+        "latency_ms": 11.647,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 36,
+        "status": "ok",
+        "latency_ms": 10.26,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 37,
+        "status": "ok",
+        "latency_ms": 10.241,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 38,
+        "status": "ok",
+        "latency_ms": 10.286,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 39,
+        "status": "ok",
+        "latency_ms": 11.569,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 40,
+        "status": "ok",
+        "latency_ms": 10.26,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 41,
+        "status": "ok",
+        "latency_ms": 10.217,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 42,
+        "status": "ok",
+        "latency_ms": 10.302,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 43,
+        "status": "ok",
+        "latency_ms": 10.329,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 44,
+        "status": "ok",
+        "latency_ms": 10.354,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 45,
+        "status": "ok",
+        "latency_ms": 10.524,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 46,
+        "status": "ok",
+        "latency_ms": 10.301,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 47,
+        "status": "ok",
+        "latency_ms": 10.402,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 48,
+        "status": "ok",
+        "latency_ms": 10.339,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 49,
+        "status": "ok",
+        "latency_ms": 10.16,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 50,
+        "status": "ok",
+        "latency_ms": 10.263,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 51,
+        "status": "ok",
+        "latency_ms": 10.32,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 52,
+        "status": "ok",
+        "latency_ms": 10.157,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 53,
+        "status": "ok",
+        "latency_ms": 10.15,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 54,
+        "status": "ok",
+        "latency_ms": 10.153,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 55,
+        "status": "ok",
+        "latency_ms": 10.228,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 56,
+        "status": "ok",
+        "latency_ms": 10.206,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 57,
+        "status": "ok",
+        "latency_ms": 11.082,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 58,
+        "status": "ok",
+        "latency_ms": 10.237,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 59,
+        "status": "ok",
+        "latency_ms": 10.471,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 60,
+        "status": "ok",
+        "latency_ms": 10.227,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 61,
+        "status": "ok",
+        "latency_ms": 10.284,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 62,
+        "status": "ok",
+        "latency_ms": 11.403,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 63,
+        "status": "ok",
+        "latency_ms": 10.689,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 64,
+        "status": "ok",
+        "latency_ms": 10.796,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 65,
+        "status": "ok",
+        "latency_ms": 10.376,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 66,
+        "status": "ok",
+        "latency_ms": 10.759,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 67,
+        "status": "ok",
+        "latency_ms": 11.144,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 68,
+        "status": "ok",
+        "latency_ms": 10.576,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 69,
+        "status": "ok",
+        "latency_ms": 10.617,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 70,
+        "status": "ok",
+        "latency_ms": 10.616,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 71,
+        "status": "ok",
+        "latency_ms": 10.422,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 72,
+        "status": "ok",
+        "latency_ms": 10.527,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 73,
+        "status": "ok",
+        "latency_ms": 10.458,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 74,
+        "status": "ok",
+        "latency_ms": 10.385,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 75,
+        "status": "ok",
+        "latency_ms": 10.387,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 76,
+        "status": "ok",
+        "latency_ms": 10.512,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 77,
+        "status": "ok",
+        "latency_ms": 10.388,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 78,
+        "status": "ok",
+        "latency_ms": 10.393,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 79,
+        "status": "ok",
+        "latency_ms": 10.383,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 80,
+        "status": "ok",
+        "latency_ms": 10.404,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 81,
+        "status": "ok",
+        "latency_ms": 10.529,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 82,
+        "status": "ok",
+        "latency_ms": 10.53,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 83,
+        "status": "ok",
+        "latency_ms": 10.338,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 84,
+        "status": "ok",
+        "latency_ms": 10.175,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 85,
+        "status": "ok",
+        "latency_ms": 10.171,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 86,
+        "status": "ok",
+        "latency_ms": 10.525,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 87,
+        "status": "ok",
+        "latency_ms": 10.298,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 88,
+        "status": "ok",
+        "latency_ms": 10.678,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 89,
+        "status": "ok",
+        "latency_ms": 10.361,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 90,
+        "status": "ok",
+        "latency_ms": 10.493,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 91,
+        "status": "ok",
+        "latency_ms": 10.372,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 92,
+        "status": "ok",
+        "latency_ms": 10.381,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 93,
+        "status": "ok",
+        "latency_ms": 10.341,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 94,
+        "status": "ok",
+        "latency_ms": 10.325,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 95,
+        "status": "ok",
+        "latency_ms": 10.303,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 96,
+        "status": "ok",
+        "latency_ms": 10.425,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 97,
+        "status": "ok",
+        "latency_ms": 11.97,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 98,
+        "status": "ok",
+        "latency_ms": 10.87,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 99,
+        "status": "ok",
+        "latency_ms": 10.352,
+        "matches_ground_truth": true,
+        "error": null
+      }
+    ]
+  },
+  "instrumented_session": {
+    "description": "Separate session with QS_TOOL_TELEMETRY_PATH set. server_side_latency is ToolTelemetryMiddleware's in-server duration (no transport). Round trips here include the sink write.",
+    "server_side_latency": {
+      "n": 100,
+      "min_ms": 4.616,
+      "max_ms": 6.823,
+      "mean_ms": 4.928,
+      "median_ms": 4.849,
+      "p95_ms": 5.409,
+      "stdev_ms": 0.315
+    },
+    "server_side_measured_ms": [
+      4.729,
+      4.925,
+      4.674,
+      5.054,
+      4.787,
+      4.888,
+      4.782,
+      4.807,
+      4.858,
+      4.931,
+      4.763,
+      4.681,
+      4.662,
+      4.793,
+      5.017,
+      4.631,
+      4.616,
+      4.812,
+      4.825,
+      4.812,
+      4.794,
+      4.818,
+      4.813,
+      4.862,
+      4.917,
+      5.021,
+      4.811,
+      4.753,
+      4.703,
+      4.78,
+      4.802,
+      4.751,
+      4.784,
+      4.849,
+      4.919,
+      5.08,
+      4.722,
+      4.888,
+      4.828,
+      4.839,
+      6.102,
+      4.982,
+      4.913,
+      4.771,
+      4.876,
+      4.767,
+      4.797,
+      4.788,
+      4.825,
+      4.847,
+      5.111,
+      5.57,
+      4.928,
+      5.238,
+      4.759,
+      5.234,
+      5.206,
+      4.751,
+      5.425,
+      5.408,
+      5.317,
+      4.902,
+      4.888,
+      4.751,
+      4.703,
+      4.862,
+      4.814,
+      6.823,
+      4.997,
+      4.816,
+      4.89,
+      5.271,
+      4.821,
+      6.328,
+      4.96,
+      4.96,
+      5.004,
+      4.873,
+      4.882,
+      4.925,
+      4.871,
+      4.862,
+      4.865,
+      4.805,
+      4.942,
+      4.803,
+      4.805,
+      4.894,
+      4.876,
+      4.841,
+      4.794,
+      4.864,
+      4.853,
+      4.769,
+      4.85,
+      4.804,
+      4.935,
+      4.95,
+      4.813,
+      4.738
+    ],
+    "startup": {
+      "spawn_to_initialized_ms": 886.237,
+      "first_list_tools_ms": 246.196,
+      "shutdown_ms": 234.75
+    },
+    "server_stderr": {
+      "lines": 23,
+      "warning_lines": 0,
+      "error_lines": 0
+    },
+    "evaluation": {
+      "metrics_compared": [
+        "heart_rate",
+        "hrv_ms",
+        "mood",
+        "resting_heart_rate",
+        "sleep_hours",
+        "steps",
+        "water_ml",
+        "weight_kg",
+        "workout_minutes"
+      ],
+      "failing_comparisons": [],
+      "responses_checked": 110,
+      "responses_matching_ground_truth": 110,
+      "measured_status_counts": {
+        "ok": 100
+      },
+      "latency_successful_calls": {
+        "n": 100,
+        "min_ms": 9.994,
+        "max_ms": 14.354,
+        "mean_ms": 10.65,
+        "median_ms": 10.544,
+        "p95_ms": 11.418,
+        "stdev_ms": 0.563
+      },
+      "latency_all_measured_attempts": {
+        "n": 100,
+        "min_ms": 9.994,
+        "max_ms": 14.354,
+        "mean_ms": 10.65,
+        "median_ms": 10.544,
+        "p95_ms": 11.418,
+        "stdev_ms": 0.563
+      },
+      "latency_warmup_calls": {
+        "n": 10,
+        "min_ms": 10.229,
+        "max_ms": 49.889,
+        "mean_ms": 14.415,
+        "median_ms": 10.45,
+        "p95_ms": 32.313,
+        "stdev_ms": 12.466
+      }
+    },
+    "measured_calls": [
+      {
+        "index": 0,
+        "status": "ok",
+        "latency_ms": 10.364,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 1,
+        "status": "ok",
+        "latency_ms": 10.366,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 2,
+        "status": "ok",
+        "latency_ms": 10.246,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 3,
+        "status": "ok",
+        "latency_ms": 10.851,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 4,
+        "status": "ok",
+        "latency_ms": 10.908,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 5,
+        "status": "ok",
+        "latency_ms": 10.545,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 6,
+        "status": "ok",
+        "latency_ms": 10.37,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 7,
+        "status": "ok",
+        "latency_ms": 10.22,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 8,
+        "status": "ok",
+        "latency_ms": 10.32,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 9,
+        "status": "ok",
+        "latency_ms": 10.502,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 10,
+        "status": "ok",
+        "latency_ms": 10.31,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 11,
+        "status": "ok",
+        "latency_ms": 10.126,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 12,
+        "status": "ok",
+        "latency_ms": 10.014,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 13,
+        "status": "ok",
+        "latency_ms": 10.309,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 14,
+        "status": "ok",
+        "latency_ms": 10.547,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 15,
+        "status": "ok",
+        "latency_ms": 10.025,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 16,
+        "status": "ok",
+        "latency_ms": 9.994,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 17,
+        "status": "ok",
+        "latency_ms": 10.348,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 18,
+        "status": "ok",
+        "latency_ms": 10.561,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 19,
+        "status": "ok",
+        "latency_ms": 10.443,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 20,
+        "status": "ok",
+        "latency_ms": 10.444,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 21,
+        "status": "ok",
+        "latency_ms": 10.418,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 22,
+        "status": "ok",
+        "latency_ms": 10.343,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 23,
+        "status": "ok",
+        "latency_ms": 10.52,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 24,
+        "status": "ok",
+        "latency_ms": 10.628,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 25,
+        "status": "ok",
+        "latency_ms": 10.851,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 26,
+        "status": "ok",
+        "latency_ms": 10.553,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 27,
+        "status": "ok",
+        "latency_ms": 10.283,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 28,
+        "status": "ok",
+        "latency_ms": 10.31,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 29,
+        "status": "ok",
+        "latency_ms": 10.414,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 30,
+        "status": "ok",
+        "latency_ms": 10.56,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 31,
+        "status": "ok",
+        "latency_ms": 10.596,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 32,
+        "status": "ok",
+        "latency_ms": 10.577,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 33,
+        "status": "ok",
+        "latency_ms": 10.719,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 34,
+        "status": "ok",
+        "latency_ms": 10.91,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 35,
+        "status": "ok",
+        "latency_ms": 10.608,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 36,
+        "status": "ok",
+        "latency_ms": 10.239,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 37,
+        "status": "ok",
+        "latency_ms": 10.483,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 38,
+        "status": "ok",
+        "latency_ms": 10.38,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 39,
+        "status": "ok",
+        "latency_ms": 10.395,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 40,
+        "status": "ok",
+        "latency_ms": 13.011,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 41,
+        "status": "ok",
+        "latency_ms": 10.795,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 42,
+        "status": "ok",
+        "latency_ms": 10.685,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 43,
+        "status": "ok",
+        "latency_ms": 10.458,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 44,
+        "status": "ok",
+        "latency_ms": 10.655,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 45,
+        "status": "ok",
+        "latency_ms": 10.219,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 46,
+        "status": "ok",
+        "latency_ms": 10.437,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 47,
+        "status": "ok",
+        "latency_ms": 10.52,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 48,
+        "status": "ok",
+        "latency_ms": 10.545,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 49,
+        "status": "ok",
+        "latency_ms": 10.544,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 50,
+        "status": "ok",
+        "latency_ms": 10.761,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 51,
+        "status": "ok",
+        "latency_ms": 11.416,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 52,
+        "status": "ok",
+        "latency_ms": 10.593,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 53,
+        "status": "ok",
+        "latency_ms": 10.905,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 54,
+        "status": "ok",
+        "latency_ms": 10.324,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 55,
+        "status": "ok",
+        "latency_ms": 10.807,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 56,
+        "status": "ok",
+        "latency_ms": 10.759,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 57,
+        "status": "ok",
+        "latency_ms": 10.406,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 58,
+        "status": "ok",
+        "latency_ms": 11.105,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 59,
+        "status": "ok",
+        "latency_ms": 11.401,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 60,
+        "status": "ok",
+        "latency_ms": 11.483,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 61,
+        "status": "ok",
+        "latency_ms": 11.005,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 62,
+        "status": "ok",
+        "latency_ms": 10.783,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 63,
+        "status": "ok",
+        "latency_ms": 10.425,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 64,
+        "status": "ok",
+        "latency_ms": 10.215,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 65,
+        "status": "ok",
+        "latency_ms": 10.472,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 66,
+        "status": "ok",
+        "latency_ms": 10.298,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 67,
+        "status": "ok",
+        "latency_ms": 12.46,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 68,
+        "status": "ok",
+        "latency_ms": 10.752,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 69,
+        "status": "ok",
+        "latency_ms": 10.847,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 70,
+        "status": "ok",
+        "latency_ms": 11.362,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 71,
+        "status": "ok",
+        "latency_ms": 11.468,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 72,
+        "status": "ok",
+        "latency_ms": 10.61,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 73,
+        "status": "ok",
+        "latency_ms": 14.354,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 74,
+        "status": "ok",
+        "latency_ms": 10.754,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 75,
+        "status": "ok",
+        "latency_ms": 10.802,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 76,
+        "status": "ok",
+        "latency_ms": 10.792,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 77,
+        "status": "ok",
+        "latency_ms": 10.578,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 78,
+        "status": "ok",
+        "latency_ms": 10.792,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 79,
+        "status": "ok",
+        "latency_ms": 10.701,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 80,
+        "status": "ok",
+        "latency_ms": 10.445,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 81,
+        "status": "ok",
+        "latency_ms": 10.572,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 82,
+        "status": "ok",
+        "latency_ms": 10.518,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 83,
+        "status": "ok",
+        "latency_ms": 10.518,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 84,
+        "status": "ok",
+        "latency_ms": 10.66,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 85,
+        "status": "ok",
+        "latency_ms": 10.583,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 86,
+        "status": "ok",
+        "latency_ms": 10.331,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 87,
+        "status": "ok",
+        "latency_ms": 10.5,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 88,
+        "status": "ok",
+        "latency_ms": 10.587,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 89,
+        "status": "ok",
+        "latency_ms": 10.487,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 90,
+        "status": "ok",
+        "latency_ms": 10.507,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 91,
+        "status": "ok",
+        "latency_ms": 10.468,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 92,
+        "status": "ok",
+        "latency_ms": 10.421,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 93,
+        "status": "ok",
+        "latency_ms": 10.29,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 94,
+        "status": "ok",
+        "latency_ms": 10.54,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 95,
+        "status": "ok",
+        "latency_ms": 10.322,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 96,
+        "status": "ok",
+        "latency_ms": 10.694,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 97,
+        "status": "ok",
+        "latency_ms": 10.584,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 98,
+        "status": "ok",
+        "latency_ms": 10.465,
+        "matches_ground_truth": true,
+        "error": null
+      },
+      {
+        "index": 99,
+        "status": "ok",
+        "latency_ms": 10.585,
+        "matches_ground_truth": true,
+        "error": null
+      }
+    ]
+  },
+  "sqlite_query_latency": {
+    "description": "The independent ground-truth query, timed in the benchmark process (not the server's code path).",
+    "sql": "SELECT date, metric, value FROM daily_metrics WHERE date >= ? AND date <= ? ORDER BY date, metric",
+    "query_only": {
+      "n": 100,
+      "min_ms": 0.138,
+      "max_ms": 0.253,
+      "mean_ms": 0.148,
+      "median_ms": 0.139,
+      "p95_ms": 0.201,
+      "stdev_ms": 0.023
+    },
+    "connect_query_close": {
+      "n": 100,
+      "min_ms": 0.896,
+      "max_ms": 1.4,
+      "mean_ms": 0.948,
+      "median_ms": 0.933,
+      "p95_ms": 1.021,
+      "stdev_ms": 0.071
+    }
+  },
+  "llm_end_to_end_latency": {
+    "measured": false,
+    "reason": "No language model is involved in this benchmark."
+  },
+  "correctness": {
+    "reference": "read-only SQLite query over daily_metrics for the same range",
+    "normalization": "an int and a float of equal numeric value are equal; nothing else is normalized",
+    "responses_checked": 220,
+    "responses_matching_ground_truth": 220,
+    "detailed_comparison": {
+      "passed": true,
+      "record_counts": {
+        "expected": 30,
+        "returned": 30
+      },
+      "exact_matches": 30,
+      "missing_records": [],
+      "unexpected_records": [],
+      "out_of_range_dates": [],
+      "duplicate_dates": [],
+      "malformed_rows": 0,
+      "value_mismatches": [],
+      "per_metric": {
+        "heart_rate": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 0,
+          "expected_nulls": 30,
+          "nulls_matched": 30
+        },
+        "hrv_ms": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 0,
+          "expected_nulls": 30,
+          "nulls_matched": 30
+        },
+        "mood": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 29,
+          "expected_nulls": 1,
+          "nulls_matched": 1
+        },
+        "resting_heart_rate": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 30,
+          "expected_nulls": 0,
+          "nulls_matched": 0
+        },
+        "sleep_hours": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 30,
+          "expected_nulls": 0,
+          "nulls_matched": 0
+        },
+        "steps": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 30,
+          "expected_nulls": 0,
+          "nulls_matched": 0
+        },
+        "water_ml": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 26,
+          "expected_nulls": 4,
+          "nulls_matched": 4
+        },
+        "weight_kg": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 26,
+          "expected_nulls": 4,
+          "nulls_matched": 4
+        },
+        "workout_minutes": {
+          "compared": 30,
+          "matched": 30,
+          "expected_values": 29,
+          "expected_nulls": 1,
+          "nulls_matched": 1
+        }
+      },
+      "envelope_checks": {
+        "range_echoes_request": true,
+        "not_truncated": true,
+        "summary_days_with_data_matches": true,
+        "text_content_equals_structured_content": true
+      }
+    },
+    "passed": true
+  },
+  "errors": [],
+  "limitations": [
+    "One machine, one run, one client making sequential calls: no concurrency and no run-to-run variance estimate. Background load is not controlled; the load average at start is recorded.",
+    "The dataset is the small 60-day demo. Latency on a multi-year personal database will differ, and this report does not extrapolate to one.",
+    "The OS page cache is warm (the database was just written, and warm-up calls come first). Cold-cache disk reads are not measured.",
+    "Each read_health_data call runs the server's database bootstrap (a writable connection and ensure_schema) before its read-only query. That is real per-call cost and is part of the measured tool latency.",
+    "Server-side handler time comes from a separate, instrumented session, so it cannot be subtracted call-by-call from the headline round trips.",
+    "The SQLite figures time the benchmark's own reference query in the benchmark process, not the server's query helper in the server process.",
+    "fastmcp's client-side hydration of result.data is excluded (call_tool_mcp is used); a client that builds it spends extra time on top of these figures.",
+    "No LLM is involved: none of these numbers is an assistant's end-to-end response time.",
+    "server.py and init_db.py work out their default data directory at import time even when HEALTH_DB_PATH is set, which probes (and may create) the checkout's data/ directory. No database there is opened; the stat() check above covers the database files.",
+    "Calendar dates depend on the run day (init_db.py --demo seeds the 60 days ending yesterday); the values are deterministic, as the fingerprint shows."
+  ]
+}
