@@ -359,7 +359,19 @@ def collect_environment() -> dict[str, Any]:
         loadavg = [round(x, 2) for x in os.getloadavg()]
     except (AttributeError, OSError):
         loadavg = None
-    tracked_changes = _run(["git", "status", "--porcelain", "--untracked-files=no"])
+    # The reports this script writes are tracked files; a previous run's output is not a code change.
+    tracked_changes = _run(
+        [
+            "git",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+            "--",
+            ".",
+            f":(exclude,glob)**/{JSON_REPORT_NAME}",
+            f":(exclude,glob)**/{MARKDOWN_REPORT_NAME}",
+        ]
+    )
     ram = _ram_bytes()
     clock = time.get_clock_info("perf_counter")
     return {
