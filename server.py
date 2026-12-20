@@ -48,8 +48,10 @@ such as Claude Desktop, which talks to it over stdio — see README.md.
 """
 
 import argparse
+import ipaddress
 import logging
 import os
+import re
 import sqlite3
 import sys
 from collections.abc import Iterator, Sequence
@@ -58,11 +60,16 @@ from datetime import date as date_type
 from datetime import timedelta
 from pathlib import Path
 from typing import NoReturn
+from urllib.parse import urlsplit
 
 from fastmcp import FastMCP
 from fastmcp import settings as fastmcp_settings
 from fastmcp.exceptions import ResourceError, ToolError
 from mcp.types import ToolAnnotations
+from starlette.datastructures import Headers
+from starlette.middleware import Middleware
+from starlette.responses import PlainTextResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 __version__ = "0.11.2"
 
@@ -258,11 +265,180 @@ mcp = FastMCP("Quantified Self", instructions=TOOL_ROUTING_INSTRUCTIONS, mask_er
 tool_telemetry = ToolTelemetry.from_env()
 mcp.add_middleware(ToolTelemetryMiddleware(tool_telemetry))
 
+# ---------------------------------------------------------------------------
+# HTTP transport: Host / Origin validation (DNS-rebinding protection)
+# ---------------------------------------------------------------------------
+# Applies only to the optional HTTP transport; stdio never goes through it.
+#
+# Why not the library guards: FastMCP's HostOriginGuardMiddleware is off by default, answers 421 rather than 403,
+# and trusts a loopback Origin on any port (so a page served by any other local web server passes); the MCP SDK's
+# TransportSecurityMiddleware is switched off by FastMCP and can't be configured through it. This guard is the
+# smallest replacement: exact matches only (no wildcards, no suffix or substring matching) and 403 otherwise.
+#
+# This is not authentication. It stops a browser page from reaching the server under an attacker's hostname or
+# origin, but any non-browser client that can reach the port can still send an allowed Host and no Origin.
+
+HTTP_ALLOWED_HOSTS_ENV = "HEALTH_HTTP_ALLOWED_HOSTS"
+HTTP_ALLOWED_ORIGINS_ENV = "HEALTH_HTTP_ALLOWED_ORIGINS"
+_DEFAULT_HTTP_ALLOWED_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_HOST_HEADER_FORBIDDEN_CHARS = frozenset("@/\\?# \t\r\n")
+_HOSTNAME_RE = re.compile(r"[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)*")
+
+
+def _canonical_hostname(name: str) -> str:
+    """Lower-case a hostname; write an IP address in its canonical form (e.g. 0:0:0:0:0:0:0:1 -> ::1)."""
+    name = name.lower()
+    try:
+        return str(ipaddress.ip_address(name))
+    except ValueError:
+        return name
+
+
+def _host_header_hostname(value: str) -> str | None:
+    """The hostname named by a Host header value, canonicalized, or None if the value is malformed.
+
+    The port is checked for well-formedness but not compared: the hostname is what DNS rebinding controls.
+    """
+    if not value or any(ch in _HOST_HEADER_FORBIDDEN_CHARS for ch in value):
+        return None
+    try:
+        parsed = urlsplit(f"//{value}")
+        parsed.port  # noqa: B018 -- raises ValueError for a non-numeric or out-of-range port
+    except ValueError:
+        return None
+    hostname = parsed.hostname
+    if not hostname or (":" in hostname and not value.startswith("[")):
+        return None
+    return _canonical_hostname(hostname)
+
+
+def _parse_origin(value: str) -> tuple[str, str, int] | None:
+    """(scheme, hostname, port) of an http(s) origin, the port filled in from the scheme; None if malformed."""
+    if not value or any(ch in " \t\r\n\\@" for ch in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    if parsed.path or parsed.query or parsed.fragment or "*" in value:
+        return None
+    if port is None:
+        port = 443 if parsed.scheme == "https" else 80
+    return parsed.scheme, _canonical_hostname(parsed.hostname), port
+
+
+def _parse_allowed_host(entry: str) -> str | None:
+    """A configured trusted host: a hostname or IP address, with no port, scheme or wildcard."""
+    candidate = entry[1:-1] if entry.startswith("[") and entry.endswith("]") else entry
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        pass
+    candidate = candidate.lower()
+    return candidate if _HOSTNAME_RE.fullmatch(candidate) else None
+
+
+def _env_entries(name: str) -> list[str]:
+    return [entry.strip() for entry in os.environ.get(name, "").split(",") if entry.strip()]
+
+
+def http_allowlists_from_env() -> tuple[frozenset[str], frozenset[tuple[str, str, int]]]:
+    """The trusted Host names and Origins for the HTTP transport.
+
+    Hosts: localhost, 127.0.0.1 and ::1, plus HEALTH_HTTP_ALLOWED_HOSTS. Origins: only HEALTH_HTTP_ALLOWED_ORIGINS
+    (none by default). Raises ValueError naming every invalid entry, so a bad value stops the HTTP server from
+    starting instead of being silently widened or dropped.
+    """
+    hosts = set(_DEFAULT_HTTP_ALLOWED_HOSTS)
+    bad_hosts = []
+    for entry in _env_entries(HTTP_ALLOWED_HOSTS_ENV):
+        parsed = _parse_allowed_host(entry)
+        if parsed is None:
+            bad_hosts.append(entry)
+        else:
+            hosts.add(parsed)
+    origins = set()
+    bad_origins = []
+    for entry in _env_entries(HTTP_ALLOWED_ORIGINS_ENV):
+        parsed_origin = _parse_origin(entry)
+        if parsed_origin is None:
+            bad_origins.append(entry)
+        else:
+            origins.add(parsed_origin)
+    problems = []
+    if bad_hosts:
+        problems.append(
+            f"{HTTP_ALLOWED_HOSTS_ENV} has invalid entries {bad_hosts}: each must be a hostname or IP address "
+            "with no scheme, port or wildcard (e.g. mcp.example.internal)"
+        )
+    if bad_origins:
+        problems.append(
+            f"{HTTP_ALLOWED_ORIGINS_ENV} has invalid entries {bad_origins}: each must be an exact origin, "
+            "scheme://host[:port], with no path or wildcard (e.g. http://localhost:6274)"
+        )
+    if problems:
+        raise ValueError("; ".join(problems))
+    return frozenset(hosts), frozenset(origins)
+
+
+class HttpHostOriginGuard:
+    """ASGI middleware: answer 403 unless the Host is trusted and any Origin present is trusted.
+
+    A request with no Origin header (what non-browser MCP clients send) is not rejected for that, but a missing
+    Origin proves nothing about who is calling. `allowlists` defaults to http_allowlists_from_env(), read when
+    the app's middleware stack is built (at server start-up), not at import.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        allowlists: tuple[frozenset[str], frozenset[tuple[str, str, int]]] | None = None,
+    ) -> None:
+        self.app = app
+        self.allowed_hosts, self.allowed_origins = allowlists if allowlists is not None else http_allowlists_from_env()
+
+    def _untrusted_header(self, headers: Headers) -> str | None:
+        hosts = headers.getlist("host")
+        if len(hosts) != 1 or _host_header_hostname(hosts[0]) not in self.allowed_hosts:
+            return "Host"
+        origins = headers.getlist("origin")
+        if origins and (len(origins) != 1 or _parse_origin(origins[0]) not in self.allowed_origins):
+            return "Origin"
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        untrusted = self._untrusted_header(headers)
+        if untrusted is None:
+            await self.app(scope, receive, send)
+            return
+        # Only the offending header (repr-escaped, truncated) is logged; the request body is never read.
+        logger.warning(
+            "Rejected HTTP request with an untrusted %s header %r (403). See %s / %s.",
+            untrusted,
+            ", ".join(headers.getlist(untrusted.lower()))[:200],
+            HTTP_ALLOWED_HOSTS_ENV,
+            HTTP_ALLOWED_ORIGINS_ENV,
+        )
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})  # before accept: the server answers 403
+            return
+        response = PlainTextResponse(f"Forbidden: untrusted {untrusted} header", status_code=403)
+        await response(scope, receive, send)
+
+
 # ASGI app for platforms that run this module directly under an ASGI server
 # (e.g. `uvicorn server:app`), rather than invoking `python server.py`.
 # Manufact's auto-detected Python build does exactly this, so this needs to
-# exist at import time regardless of how main() below is invoked.
-app = mcp.http_app()
+# exist at import time regardless of how main() below is invoked. It carries the same Host/Origin guard as
+# main()'s HTTP transport, configured from the environment when the ASGI server starts it.
+app = mcp.http_app(middleware=[Middleware(HttpHostOriginGuard)])
 
 # ---------------------------------------------------------------------------
 # Database bootstrap
@@ -1778,15 +1954,25 @@ def main(argv: Sequence[str] | None = None) -> None:
         if port_str is None:
             parser.error("--transport http requires --port or PORT environment variable")
         port = int(port_str)
+        # Host/Origin validation (DNS-rebinding protection). A bad allowlist stops start-up here, before
+        # anything listens, rather than being dropped.
+        try:
+            allowlists = http_allowlists_from_env()
+        except ValueError as exc:
+            parser.error(str(exc))
         if fastmcp_settings.host not in _LOOPBACK_HOSTS:
             logger.warning(
                 "HTTP transport is listening on %s:%s with no authentication: anyone who can reach "
                 "this address can read and change your health data. Set FASTMCP_HOST=127.0.0.1 "
-                "unless a trusted proxy in front of this server enforces access control.",
+                "unless a trusted proxy in front of this server enforces access control. Requests are "
+                "refused (403) unless their Host is localhost, 127.0.0.1, ::1 or a name listed in %s "
+                "(currently: %s).",
                 fastmcp_settings.host,
                 port,
+                HTTP_ALLOWED_HOSTS_ENV,
+                ", ".join(sorted(allowlists[0] - _DEFAULT_HTTP_ALLOWED_HOSTS)) or "none",
             )
-        mcp.run(transport="http", port=port)
+        mcp.run(transport="http", port=port, middleware=[Middleware(HttpHostOriginGuard, allowlists=allowlists)])
     else:
         mcp.run()
 

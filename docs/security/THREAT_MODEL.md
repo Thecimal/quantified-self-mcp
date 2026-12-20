@@ -29,7 +29,7 @@ has not been released yet.
 | Malicious MCP client | Anything that speaks MCP to the server: a rogue stdio launcher, or any HTTP client that can reach the port |
 | Author of an imported file | Controls every byte of an export the owner is tricked into importing |
 | Local malware / other local user | Runs with the owner's rights, or as another account on the same machine |
-| Web page in the owner's browser | Can reach `127.0.0.1` through DNS rebinding if the HTTP transport is running |
+| Web page in the owner's browser | Can make the browser send requests to `127.0.0.1` through DNS rebinding if the HTTP transport is running; the `Host`/`Origin` check refuses them (SEC-026) |
 | Malicious dependency or compromised release pipeline | Code that runs inside the server or importer |
 | Cloud LLM provider | Receives everything tools return, if a cloud model is used |
 | Sync provider | Receives anything placed in a synced folder (data directory, raw exports) |
@@ -72,7 +72,7 @@ Status words: **mitigated**, **partly mitigated**, **not mitigated**.
 
 | STRIDE | Threat | Existing mitigation | Status | Residual risk |
 | --- | --- | --- | --- | --- |
-| Spoofing | Any HTTP client acts as the owner's AI client | Loopback default bind and a warning for non-loopback (`server.main`) | partly mitigated | No authentication (SEC-019); `Host`/`Origin` not validated, so DNS rebinding can reach it (SEC-026); sessions are not bound to a caller |
+| Spoofing | Any HTTP client acts as the owner's AI client | Loopback default bind and a warning for non-loopback (`server.main`); exact-match `Host`/`Origin` allowlist, 403 otherwise (`server.HttpHostOriginGuard`, SEC-026) | partly mitigated | No authentication (SEC-019): any non-browser client that can reach the port is accepted; sessions are not bound to a caller |
 | Spoofing | Imported data claims to be from a trusted source (`daily-log`, a device name) | Provenance and priority rules | partly mitigated | Free-text source names are not authenticated (SEC-037) |
 | Tampering | A client or injected model writes, overwrites or clears data | Bounds on values, allowlisted fields, annotations (`destructive_hint`) | partly mitigated | No permission boundary (SEC-028); private metrics are writable and clearable (SEC-031); `clear_metric` deletes every source's rows; annotations are advisory only |
 | Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003) | partly mitigated | The projection can still fall behind after a hard kill between commit and repair (SEC-002); trigger DDL runs on every call (SEC-029) |
@@ -106,10 +106,24 @@ non-private data, write or delete any metric including private ones, create
 plaintext exports. *Residual:* by design there is no authorization boundary
 (SEC-028).
 
-**S3. DNS rebinding against the HTTP transport.** With `PORT` set, a web page can
-make the browser talk to `127.0.0.1:<port>` and read responses because `Host` and
-`Origin` are not checked. *Impact:* full tool access from a web page. *Residual:*
-not fixed; use stdio, or keep HTTP off.
+**S3. DNS rebinding against the HTTP transport (SEC-026).** With `PORT` set, a web
+page can make the browser send requests to `127.0.0.1:<port>` under the
+attacker's hostname. *Impact if unchecked:* full tool access from a web page.
+*Mitigation:* `server.HttpHostOriginGuard` answers 403 unless the `Host` hostname
+is `localhost`, `127.0.0.1`, `::1` or listed in `HEALTH_HTTP_ALLOWED_HOSTS`, and
+unless any `Origin` exactly matches (scheme, host, port) an entry in
+`HEALTH_HTTP_ALLOWED_ORIGINS` (none by default). Matching is exact, with no
+wildcards or suffix matching, and invalid entries stop start-up. It covers both
+`python server.py` and the `server:app` ASGI app. Demonstrated by
+`tests/test_http_transport_exposure.py`, which sends real requests to a running
+server: rebinding hostnames, suffix-spoofed hosts, and malicious, wrong-port or
+wrong-scheme origins get 403, and loopback initialization still works. *Status:*
+mitigated for browser-driven rebinding. *Residual:* this is not authentication.
+Any non-browser client that can reach the port can send an allowed `Host` and
+no `Origin` (SEC-019). The `Host` port is not compared, only the hostname. An
+origin the owner lists is fully trusted, so a compromised page at that origin
+can drive the server. Browsers or proxies that strip `Origin` and rewrite `Host`
+fall outside this check.
 
 **S4. Local malware or another local account.** Reads `health.db`, backups and
 exports, and the passphrase from the process environment. *Mitigations:*
@@ -187,7 +201,7 @@ the controls above hold:
 Ordered by value. Each maps to an audit finding.
 
 1. Make the "read-only" tools actually read-only: run schema setup once at start-up and open a read-only connection for reads (SEC-029, SEC-030, SEC-002).
-2. HTTP: validate `Host` and `Origin`, add a bearer token, require `--transport http` explicitly instead of inferring it from `PORT` (SEC-026, SEC-027).
+2. HTTP: add a bearer token, require `--transport http` explicitly instead of inferring it from `PORT` (SEC-019, SEC-027). `Host`/`Origin` validation (SEC-026) is implemented; see S3.
 3. A read-only mode and per-tool allowlist, and a confirmation flow for destructive tools (SEC-028).
 4. Mark all stored free text as untrusted in tool output and drop the activity type from `narrative_facts` or quote it (SEC-010, SEC-033).
 5. Decide the policy for private fields on the write path, for sessions and for import counts (SEC-031, SEC-015, SEC-016, SEC-007).
