@@ -9,9 +9,12 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 **Upgrading:** the server now refuses to start if `HEALTH_PRIVATE_FIELDS` names a metric it does not know. Check the value against the error message, which lists the valid names.
 
+**Upgrading (HTTP transport only):** requests are now refused with 403 unless their `Host` is `localhost`, `127.0.0.1`, `::1` or listed in the new `HEALTH_HTTP_ALLOWED_HOSTS`, and any request carrying an `Origin` is refused unless it is listed in the new `HEALTH_HTTP_ALLOWED_ORIGINS`. A deployment reached under another name (a non-loopback `FASTMCP_HOST`, a reverse proxy, `uvicorn server:app` on a platform) must set `HEALTH_HTTP_ALLOWED_HOSTS`; a browser-based client must have its exact origin in `HEALTH_HTTP_ALLOWED_ORIGINS`. stdio is unaffected.
+
 ### Security
 
 - **`HEALTH_PRIVATE_FIELDS` fails closed** — an unknown name (a typo such as `weight` for `weight_kg`, a different case such as `Mood`, or a separator other than a comma) used to be logged and ignored, so the server ran with that metric exposed. It now raises an error naming the unknown fields and listing the valid ones, and the server stops before accepting any tool call. Valid, empty and unset values behave as before (`tests/test_private_fields_config.py`).
+- **HTTP transport validates `Host` and `Origin` (DNS rebinding, SEC-026)** — the HTTP transport (and the `server:app` ASGI app) checked neither header, so a web page could use DNS rebinding to make the owner's browser call every tool on the loopback server. Requests are now refused with HTTP 403 before reaching MCP unless the `Host` hostname is trusted and any `Origin` exactly matches a trusted origin (scheme, host and port). Matching is exact (IPv6 and case normalized; no wildcards, suffix or substring matching), no origin is trusted by default, a request without `Origin` is still accepted, and an invalid allowlist entry stops the HTTP server from starting. This is not authentication: HTTP still has none (`tests/test_http_transport_exposure.py`).
 
 ## [0.11.2] - 2026-12-19
 

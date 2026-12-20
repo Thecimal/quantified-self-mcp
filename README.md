@@ -298,6 +298,19 @@ Run anytime to check your Python runtime, database version, and environment conf
 quantified-self-doctor
 ```
 
+### Optional HTTP Transport
+stdio is the default and needs no configuration. Setting `PORT` (or `--transport http --port 8000`) serves MCP over HTTP at `http://127.0.0.1:<port>/mcp`. **HTTP has no authentication**, so keep it on loopback.
+
+To block DNS rebinding, requests get HTTP 403 unless their `Host` is `localhost`, `127.0.0.1` or `::1`, and any request that carries an `Origin` header is refused unless that origin is listed exactly. Non-browser MCP clients send no `Origin` and need no configuration.
+
+```bash
+# Browser-based client (e.g. the MCP Inspector's direct mode): trust its exact origin
+export HEALTH_HTTP_ALLOWED_ORIGINS=http://localhost:6274
+# Non-loopback bind (container, LAN, reverse proxy): list the hostname clients use
+export FASTMCP_HOST=0.0.0.0 HEALTH_HTTP_ALLOWED_HOSTS=mcp.example.internal
+```
+Both are comma-separated, exact-match lists: hosts are hostnames or IP addresses without a port, and origins are `scheme://host[:port]`. Wildcards are refused, and an invalid entry stops the HTTP server from starting. These checks are not authentication. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).
+
 ---
 
 ## 📚 Documentation

@@ -127,10 +127,23 @@ today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
   metric exposed.
 - **The default transport is stdio**, which trusts the process that launched the
   server. There is no authentication and no per-tool permission system. The HTTP
-  transport (enabled by setting `PORT` or `--transport http`) has no
-  authentication and does not validate `Host` or `Origin` headers: use it only
-  on loopback, never on an untrusted network, and never expose it to a browser
-  you do not trust.
+  transport (enabled by setting `PORT` or `--transport http`) has **no
+  authentication**: use it only on loopback, never on an untrusted network.
+- **The HTTP transport validates `Host` and `Origin`** to stop DNS rebinding,
+  where a web page makes your browser call the local server under the attacker's
+  hostname. A request gets HTTP 403 unless its `Host` is `localhost`,
+  `127.0.0.1`, `::1` or a name listed in `HEALTH_HTTP_ALLOWED_HOSTS`, and unless
+  any `Origin` header it carries exactly matches (scheme, host and port) an entry
+  in `HEALTH_HTTP_ALLOWED_ORIGINS`. No origin is trusted by default, wildcards are
+  refused, and an invalid entry stops the HTTP server from starting. A request
+  with no `Origin` (what non-browser MCP clients send) is accepted.
+  **This is not authentication.** Any program that can reach the port can send an
+  allowed `Host` and no `Origin`, so local malware or another local account can
+  still call every tool. If you bind to a non-loopback address (`FASTMCP_HOST`),
+  you must list the name clients use in `HEALTH_HTTP_ALLOWED_HOSTS`, and anyone on
+  that network who can reach the port can read and change your data unless a
+  proxy in front of the server enforces authentication. A trusted origin can
+  drive the server from a browser, so list only pages you control.
 - **Imported files are untrusted input.** Text inside them (source names,
   activity types, notes) is stored and later returned to your AI client, where it
   could be read as an instruction (prompt injection). Import only exports you
