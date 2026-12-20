@@ -345,14 +345,30 @@ def _env_entries(name: str) -> list[str]:
     return [entry.strip() for entry in os.environ.get(name, "").split(",") if entry.strip()]
 
 
+def _platform_hostname() -> str | None:
+    """The public hostname a hosting platform assigned to this deployment, from the platform's own environment.
+
+    Fly.io (which Manufact deploys to) sets FLY_APP_NAME on every machine and serves the app at
+    <FLY_APP_NAME>.fly.dev. That exact name is trusted: a server on such a platform is publicly reachable at it
+    anyway, so DNS rebinding (the attack the Host check exists for) gains nothing there. Any other name, a custom
+    domain included, still needs HEALTH_HTTP_ALLOWED_HOSTS."""
+    app_name = os.environ.get("FLY_APP_NAME", "").strip()
+    return _parse_allowed_host(f"{app_name}.fly.dev") if app_name else None
+
+
 def http_allowlists_from_env() -> tuple[frozenset[str], frozenset[tuple[str, str, int]]]:
     """The trusted Host names and Origins for the HTTP transport.
 
-    Hosts: localhost, 127.0.0.1 and ::1, plus HEALTH_HTTP_ALLOWED_HOSTS. Origins: only HEALTH_HTTP_ALLOWED_ORIGINS
-    (none by default). Raises ValueError naming every invalid entry, so a bad value stops the HTTP server from
-    starting instead of being silently widened or dropped.
+    Hosts: localhost, 127.0.0.1 and ::1, the platform-assigned hostname (see _platform_hostname), plus
+    HEALTH_HTTP_ALLOWED_HOSTS. Origins: only HEALTH_HTTP_ALLOWED_ORIGINS (none by default). Raises ValueError naming
+    every invalid entry, so a bad value stops the HTTP server from starting instead of being silently widened or
+    dropped.
     """
     hosts = set(_DEFAULT_HTTP_ALLOWED_HOSTS)
+    platform_host = _platform_hostname()
+    if platform_host is not None:
+        hosts.add(platform_host)
+        logger.info("Trusting the Fly.io app hostname %s for HTTP requests (from FLY_APP_NAME).", platform_host)
     bad_hosts = []
     for entry in _env_entries(HTTP_ALLOWED_HOSTS_ENV):
         parsed = _parse_allowed_host(entry)

@@ -23,6 +23,11 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
   - **`sync_state` table** (schema migration 12): cursor, last success, status and a sanitised last error per (provider, stream); `quantified-self-sync status` shows it.
   - **Connector framework**: `connectors/` (registry, `SyncConnector` protocol, `run_sync`, OAuth2 PKCE loopback helper, HTTPS-only stdlib transport) and [docs/adding-a-connector.md](docs/adding-a-connector.md). Tests use a mocked API and an in-memory keychain and make no network calls (`tests/test_sync_connectors.py`).
 
+### Fixed
+
+- **HTTP deployments on Manufact / Fly.io were refused with 403** after Host validation was added: the platform's proxy sends the app's public `<FLY_APP_NAME>.fly.dev` hostname, which was not in the allowlist. That exact hostname, taken from the platform's `FLY_APP_NAME`, is now trusted automatically; other names still need `HEALTH_HTTP_ALLOWED_HOSTS`.
+- **FastMCP 4.2.10 rejected explicitly trusted hosts with 421**: from that release, `mcp.run(transport="http")` turns FastMCP's own Host/Origin guard on for loopback binds, ahead of this project's guard and without its allowlists. It is now always switched off, since this project's stricter guard replaces it.
+
 ### Security
 
 - **`HEALTH_PRIVATE_FIELDS` fails closed** — an unknown name (a typo such as `weight` for `weight_kg`, a different case such as `Mood`, or a separator other than a comma) used to be logged and ignored, so the server ran with that metric exposed. It now raises an error naming the unknown fields and listing the valid ones, and the server stops before accepting any tool call. Valid, empty and unset values behave as before (`tests/test_private_fields_config.py`).
