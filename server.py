@@ -384,6 +384,13 @@ def http_allowlists_from_env() -> tuple[frozenset[str], frozenset[tuple[str, str
     return frozenset(hosts), frozenset(origins)
 
 
+# HttpHostOriginGuard replaces FastMCP's HostOriginGuardMiddleware, so every HTTP app here passes
+# host_origin_protection=False. Since FastMCP 4.2.10, mcp.run(transport="http") switches FastMCP's guard on by
+# default for a loopback bind, and that guard runs first: it does not know HEALTH_HTTP_ALLOWED_HOSTS / _ORIGINS, so
+# it answered 421 for a host the operator had trusted, and its answers (421, any-port loopback origins accepted)
+# differ from this guard's. Every FastMCP this project allows (>=4.0.3) accepts the argument.
+
+
 class HttpHostOriginGuard:
     """ASGI middleware: answer 403 unless the Host is trusted and any Origin present is trusted.
 
@@ -438,7 +445,8 @@ class HttpHostOriginGuard:
 # Manufact's auto-detected Python build does exactly this, so this needs to
 # exist at import time regardless of how main() below is invoked. It carries the same Host/Origin guard as
 # main()'s HTTP transport, configured from the environment when the ASGI server starts it.
-app = mcp.http_app(middleware=[Middleware(HttpHostOriginGuard)])
+# FastMCP's own Host/Origin guard is switched off explicitly (see the note above HttpHostOriginGuard).
+app = mcp.http_app(middleware=[Middleware(HttpHostOriginGuard)], host_origin_protection=False)
 
 # ---------------------------------------------------------------------------
 # Database bootstrap
@@ -1972,7 +1980,12 @@ def main(argv: Sequence[str] | None = None) -> None:
                 HTTP_ALLOWED_HOSTS_ENV,
                 ", ".join(sorted(allowlists[0] - _DEFAULT_HTTP_ALLOWED_HOSTS)) or "none",
             )
-        mcp.run(transport="http", port=port, middleware=[Middleware(HttpHostOriginGuard, allowlists=allowlists)])
+        mcp.run(
+            transport="http",
+            port=port,
+            middleware=[Middleware(HttpHostOriginGuard, allowlists=allowlists)],
+            host_origin_protection=False,
+        )
     else:
         mcp.run()
 

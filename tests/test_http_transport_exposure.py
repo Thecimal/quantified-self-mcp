@@ -367,6 +367,8 @@ def test_main_installs_the_guard_on_the_http_transport(recorder, monkeypatch):
     ((_, kwargs),) = recorder.calls
     (middleware,) = kwargs["middleware"]
     assert middleware.cls is server.HttpHostOriginGuard
+    # FastMCP's own guard (on by default for loopback since 4.2.10) would run first with none of our allowlists.
+    assert kwargs["host_origin_protection"] is False
     hosts, origins = middleware.kwargs["allowlists"]
     assert hosts == {"localhost", "127.0.0.1", "::1", "mcp.example.test"}
     assert origins == frozenset()
