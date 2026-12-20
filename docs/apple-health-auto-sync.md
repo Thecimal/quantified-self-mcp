@@ -1,8 +1,34 @@
 # Automated Apple Health Sync
 
-Apple sandboxes HealthKit to iOS and watchOS with no public cloud REST API, which means desktop tools cannot pull HealthKit directly without an iOS intermediary.
+Apple sandboxes HealthKit to iOS and watchOS with no public cloud REST API, which means desktop tools cannot pull HealthKit directly without an iOS intermediary. The phone has to push the data: to your computer directly (Option 0), or through a synced file (Options 1 and 2).
 
 However, **`quantified-self-init-db` supports incremental upserts by default**: running it on a daily CSV merges new rows into `health.db` without wiping your existing history (historical records are only cleared if you pass `--replace`). Once your initial `export.zip` history is imported, you never need to re-export your entire Apple Health archive manually.
+
+---
+
+## Option 0: Push Straight to Your Computer (Local Webhook Receiver)
+
+`quantified-self-sync listen` runs a small receiver on your computer that the phone POSTs to directly. No iCloud folder and no file juggling. Payloads go through the same `health-auto-export` adapter and import pipeline as Option 2.
+
+```bash
+pip install 'quantified-self-mcp[sync]'      # adds the OS keychain integration
+quantified-self-sync connect listen          # creates a bearer token, stores it in the keychain, prints it once
+quantified-self-sync listen                  # http://127.0.0.1:8787/ingest/apple-health
+```
+
+The default bind is `127.0.0.1`, which the phone cannot reach. To receive from the phone, bind the address it can reach, preferably a [Tailscale](https://tailscale.com/) address, since Tailscale encrypts the traffic:
+
+```bash
+quantified-self-sync listen --host 100.x.y.z     # your computer's Tailscale IP
+```
+
+Then in **Health Auto Export → Automations → REST API**, set the URL to `http://100.x.y.z:8787/ingest/apple-health`, the format to JSON, and add the header `Authorization: Bearer <token>`. An iOS Shortcut can do the same with **Get Contents of URL** (method POST, JSON body, same header).
+
+- Requests without the right token get `401` before the body is read. Bodies over 16 MiB get `413` (raise the limit with `--max-body-mb`). Anything that isn't a JSON object gets `400`, a payload with no supported data gets `422`.
+- `GET /health` returns `{"status": "ok"}` and nothing else.
+- Each accepted payload is recorded like a file import (`get_import_status`) and in `sync_state` (`quantified-self-sync status`). Re-sending the same days changes nothing.
+- **The receiver speaks plain HTTP.** On a LAN address, the token and your health data cross the network unencrypted, so use Tailscale or a TLS reverse proxy. Anyone holding the token can write to your database. Rotate it with `quantified-self-sync connect listen --rotate`.
+- Without a keychain (headless Linux), set `QS_LISTEN_TOKEN` to a random value of 24+ characters instead.
 
 ---
 

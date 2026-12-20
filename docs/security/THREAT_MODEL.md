@@ -53,6 +53,13 @@ has not been released yet.
    (`FASTMCP_CHECK_FOR_UPDATES=off` disables it); the owner's choice of client
    and sync folders decides the rest.
 6. **Maintainer → PyPI → user.** The release pipeline.
+7. **Provider API → sync connector** (`connectors/`, `sync_cli.py`; optional, run only by the owner or the
+   owner's scheduled job). Untrusted JSON crosses in and is treated like an imported file: the provider's
+   adapter and the canonical contract, then `init_db.import_adapted`. Credentials cross out to the provider over
+   HTTPS only, with redirects not followed. Tokens are held in the OS keychain or `QS_*` environment variables.
+8. **Phone → webhook receiver** (`quantified-self-sync listen`). Anyone holding the bearer token can write
+   observations. Controls: loopback default bind, constant-time token check before the body is read, body size
+   cap, JSON-object check, the same adapter and contract as a file import.
 
 The operating system and the owner's account are **outside** the boundary: this
 project cannot defend against them (section 8).
@@ -63,7 +70,11 @@ project cannot defend against them (section 8).
 - stdio transport (default) and the optional HTTP transport (`PORT`, `--transport http`; `server.app`).
 - Eight import adapters and the CSV importer, plus `init_db.py` options.
 - The data directory: database, WAL, backups, exports, optional telemetry file (`QS_TOOL_TELEMETRY_PATH`).
-- Environment variables: `HEALTH_DB_PATH`, `HEALTH_PRIVATE_FIELDS`, `HEALTH_DB_PASSPHRASE`, `PORT`, `FASTMCP_HOST`.
+- Environment variables: `HEALTH_DB_PATH`, `HEALTH_PRIVATE_FIELDS`, `HEALTH_DB_PASSPHRASE`, `PORT`, `FASTMCP_HOST`,
+  and for live sync `QS_OURA_TOKEN`, `QS_OURA_CLIENT_ID`, `QS_OURA_CLIENT_SECRET`, `QS_LISTEN_TOKEN`.
+- Live sync (optional): responses from Oura's API; the webhook receiver (`POST /ingest/apple-health`, default
+  `127.0.0.1:8787`); the one-shot OAuth redirect listener on `127.0.0.1:8789` during `connect oura`; keychain
+  entries under the service `quantified-self-mcp`; the launchd/systemd job files written by `schedule install`.
 - The build and release pipeline (`.github/workflows/`), PyPI, the MCP registry, the Docker/Glama packaging.
 
 ## 5. STRIDE analysis
@@ -165,6 +176,29 @@ users to verify.
 if SQLCipher was used. *Residual:* plaintext otherwise; `*.pre-restore-*` copies
 are plaintext (now `0600`).
 
+**S11. Stolen sync credentials.** An Oura refresh token or the webhook token leaks.
+*Impact:* the Oura token reads that account's data; the webhook token writes
+arbitrary observations into `health.db`. *Mitigations:* tokens only in the OS
+keychain (plaintext `keyring` backends refused) or environment variables; never
+in the database, scheduled-job files, logs or `sync_state.last_error`; Oura
+refresh tokens are single-use and rotated on every refresh; `disconnect` and
+`connect listen --rotate` revoke locally. *Residual:* anything running as the owner
+can ask the keychain for them (section 8); an environment-variable token is as
+exposed as the process environment.
+
+**S12. Webhook receiver exposed or spoofed.** `listen --host` on a LAN address.
+*Mitigations:* bearer token compared in constant time before the body is read;
+16 MiB body cap; non-object JSON refused; data goes through the Health Auto
+Export adapter's bounds; responses carry counts only. *Residual:* plain HTTP, so
+on an unencrypted network the token and the payload can be read or replayed;
+use Tailscale or a TLS proxy. A token holder can write plausible but false data
+(the same as a forged import file, S1). There is no rate limit.
+
+**S13. Malicious or compromised provider response.** Oura (or a TLS-intercepting
+proxy the owner trusts) returns hostile JSON. *Mitigations:* the same adapter and
+canonical contract as an imported file; a 32 MiB response cap; a page limit.
+*Residual:* the same as S1 for any text the adapter keeps.
+
 ## 7. Existing mitigations and where to check them
 
 | Control | Evidence |
@@ -178,6 +212,7 @@ are plaintext (now `0600`).
 | Backup and restore validation | `db/backup.py`, `tests/test_backup_restore.py`, `tests/test_security_sqlite_hardening.py` |
 | Loopback default for HTTP | `server.main`, `tests/test_http_transport_exposure.py` |
 | Content-free telemetry | `telemetry.py`, `tests/test_tool_telemetry.py` |
+| Sync credentials kept out of the database and files; webhook auth, size cap; no live network in tests | `connectors/credentials.py`, `connectors/listen.py`, `tests/test_sync_connectors.py` |
 
 ## 8. What this application cannot protect against
 

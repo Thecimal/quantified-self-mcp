@@ -144,6 +144,22 @@ today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
   that network who can reach the port can read and change your data unless a
   proxy in front of the server enforces authentication. A trusted origin can
   drive the server from a browser, so list only pages you control.
+- **Live sync (`quantified-self-sync`, optional) is the only code that makes
+  outbound requests.** `connect oura` and `sync` call Oura's API over HTTPS
+  (redirects are not followed, so a token is never re-sent elsewhere). The MCP
+  server never imports this code. OAuth tokens, the Oura client secret and the
+  webhook token are kept in the OS keychain through `keyring`, or read from
+  `QS_*` environment variables on headless machines. They are never written to
+  `health.db`, a file, a scheduled-job definition, or `sync_state.last_error`.
+  A keychain backend that stores secrets in a plaintext file is refused.
+- **The Apple Health webhook receiver (`quantified-self-sync listen`) accepts
+  writes from anyone who holds its bearer token.** It binds `127.0.0.1` by
+  default, checks the token in constant time before reading the body, caps the
+  body size (16 MiB by default) and answers with counts only. It speaks plain
+  HTTP: bound to a LAN address with `--host`, the token and the health data
+  cross that network unencrypted unless the network encrypts them (for example
+  Tailscale) or a TLS proxy is in front. Rotate the token with
+  `connect listen --rotate` if it may have leaked.
 - **Imported files are untrusted input.** Text inside them (source names,
   activity types, notes) is stored and later returned to your AI client, where it
   could be read as an instruction (prompt injection). Import only exports you

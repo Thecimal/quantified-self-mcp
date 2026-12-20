@@ -72,12 +72,16 @@ Discussions = "https://github.com/Thecimal/quantified-self-mcp/discussions"
 # unless HEALTH_DB_PASSPHRASE is set — everything works exactly as before
 # without it.
 encryption = ["sqlcipher3-binary>=0.5,<1.0"]
+# OS keychain storage for the live sync connectors' tokens (connectors/credentials.py). Optional: without it,
+# credentials can still be given in QS_* environment variables.
+sync = ["keyring>=24,<27"]
 
 [project.scripts]
 quantified-self-mcp = "server:main"
 quantified-self-init-db = "init_db:main"
 quantified-self-doctor = "doctor:main"
 quantified-self-backup = "db.backup:main"
+quantified-self-sync = "sync_cli:main"
 
 [tool.hatch.build.targets.wheel]
 include = [
@@ -96,6 +100,8 @@ include = [
     "schemas.py",
     "source_coverage.py",
     "telemetry.py",
+    "sync_cli.py",
+    "connectors/*.py",
     "tools/*.py",
     "db/*.py",
     "db/schema.sql",

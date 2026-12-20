@@ -137,3 +137,19 @@ CREATE TABLE IF NOT EXISTS imports (
     coverage_after_end    TEXT,
     error                TEXT
 );
+
+-- One row per (provider, stream) of the live sync connectors (connectors/), e.g. ('oura', 'sleep') or
+-- ('apple-health', 'health-auto-export'). last_cursor is the connector's own resume point (for Oura, the
+-- latest day received); it only advances after that stream's data has been committed, so a crash in between
+-- re-fetches and re-imports idempotently rather than skipping data. last_error never holds a token, a payload
+-- or a health value: only an error class or a message the connector wrote itself. No credential is ever
+-- stored in this database (see connectors/credentials.py). Created by schema migration 12.
+CREATE TABLE IF NOT EXISTS sync_state (
+    provider       TEXT NOT NULL,
+    stream         TEXT NOT NULL,
+    last_cursor    TEXT,
+    last_synced_at TEXT,
+    status         TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'running', 'ok', 'error')),
+    last_error     TEXT,
+    PRIMARY KEY (provider, stream)
+);

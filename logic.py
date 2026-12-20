@@ -369,6 +369,13 @@ def _migrate_v11_hrv_algorithm_provenance(conn: sqlite3.Connection) -> None:
     db_invariant.repair(conn)
 
 
+def _migrate_v12_create_sync_state_table(conn: sqlite3.Connection) -> None:
+    """Create sync_state, the per-(provider, stream) cursor table of the live sync connectors (connectors/).
+    Its DDL lives in db/schema.sql like every other table's, so this runs the same idempotent bootstrap() that
+    ensure_schema runs after the migrations; the numbered entry records that a database has the table."""
+    db_invariant.bootstrap(conn)
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "create daily_metrics table", _migrate_v1_create_table),
     (2, "add weight_kg, workout_minutes, mood, water_ml columns", _migrate_v2_add_weight_workout_mood_water),
@@ -397,6 +404,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
         "record hrv_algorithm/source_field per measurement; mark existing HRV unknown; rebuild the projection",
         _migrate_v11_hrv_algorithm_provenance,
     ),
+    (12, "create sync_state table for live sync connectors", _migrate_v12_create_sync_state_table),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]
