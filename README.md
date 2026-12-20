@@ -331,7 +331,7 @@ export HEALTH_HTTP_ALLOWED_ORIGINS=http://localhost:6274
 # Non-loopback bind (container, LAN, reverse proxy): list the hostname clients use
 export FASTMCP_HOST=0.0.0.0 HEALTH_HTTP_ALLOWED_HOSTS=mcp.example.internal
 ```
-Both are comma-separated, exact-match lists: hosts are hostnames or IP addresses without a port, and origins are `scheme://host[:port]`. Wildcards are refused, and an invalid entry stops the HTTP server from starting. These checks are not authentication. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).
+Both are comma-separated, exact-match lists: hosts are hostnames or IP addresses without a port, and origins are `scheme://host[:port]`. Wildcards are refused, and an invalid entry stops the HTTP server from starting. On Fly.io (and so on Manufact), the app's own `<FLY_APP_NAME>.fly.dev` hostname is trusted automatically; a custom domain still needs `HEALTH_HTTP_ALLOWED_HOSTS`. These checks are not authentication. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).
 
 ---
 

@@ -132,7 +132,8 @@ today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
 - **The HTTP transport validates `Host` and `Origin`** to stop DNS rebinding,
   where a web page makes your browser call the local server under the attacker's
   hostname. A request gets HTTP 403 unless its `Host` is `localhost`,
-  `127.0.0.1`, `::1` or a name listed in `HEALTH_HTTP_ALLOWED_HOSTS`, and unless
+  `127.0.0.1`, `::1`, the platform-assigned `<FLY_APP_NAME>.fly.dev` on Fly.io
+  (Manufact), or a name listed in `HEALTH_HTTP_ALLOWED_HOSTS`, and unless
   any `Origin` header it carries exactly matches (scheme, host and port) an entry
   in `HEALTH_HTTP_ALLOWED_ORIGINS`. No origin is trusted by default, wildcards are
   refused, and an invalid entry stops the HTTP server from starting. A request

@@ -342,6 +342,24 @@ def test_invalid_allowlist_entries_are_refused_not_dropped(guarded_app, hosts, o
         _status(app)
 
 
+def test_fly_app_hostname_is_trusted_exactly(guarded_app, monkeypatch):
+    # Manufact deploys server:app on Fly.io behind its proxy, so requests carry <FLY_APP_NAME>.fly.dev as Host.
+    monkeypatch.delenv("FLY_APP_NAME", raising=False)
+    assert _status(guarded_app(), host="mcp-abc-195.fly.dev") == 403
+    monkeypatch.setenv("FLY_APP_NAME", "mcp-abc-195")
+    app = guarded_app()
+    assert _status(app, host="mcp-abc-195.fly.dev") == 404
+    assert _status(app, host="MCP-ABC-195.fly.dev:443") == 404
+    for host in ("other.fly.dev", "mcp-abc-195.fly.dev.attacker.example", "x.mcp-abc-195.fly.dev", "fly.dev"):
+        assert _status(app, host=host) == 403, host
+
+
+def test_an_unusable_fly_app_name_adds_nothing(guarded_app, monkeypatch):
+    monkeypatch.setenv("FLY_APP_NAME", "bad name/with*chars")
+    hosts, _ = server.http_allowlists_from_env()
+    assert hosts == {"localhost", "127.0.0.1", "::1"}
+
+
 def test_rejected_websocket_is_closed_before_accept(guarded_app):
     sent = _asgi_send(guarded_app(), [("host", "rebind.attacker.example")], scope_type="websocket")
     assert sent == [{"type": "websocket.close", "code": 1008}]
@@ -363,6 +381,7 @@ def test_main_installs_the_guard_on_the_http_transport(recorder, monkeypatch):
     monkeypatch.setenv("PORT", "8123")
     monkeypatch.setenv(server.HTTP_ALLOWED_HOSTS_ENV, "mcp.example.test")
     monkeypatch.delenv(server.HTTP_ALLOWED_ORIGINS_ENV, raising=False)
+    monkeypatch.delenv("FLY_APP_NAME", raising=False)
     server.main()
     ((_, kwargs),) = recorder.calls
     (middleware,) = kwargs["middleware"]
