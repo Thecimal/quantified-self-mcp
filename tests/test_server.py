@@ -363,9 +363,11 @@ def test_log_daily_metric_redacts_private_field_in_echoed_row(tmp_path, monkeypa
     assert result.row.weight_kg is None  # but the current-state row still redacts it
 
 
-def test_unknown_private_field_name_is_ignored_not_fatal(tmp_path, monkeypatch):
-    server = _import_server_with_private_fields(tmp_path, monkeypatch, "not_a_real_field, steps")
-    assert server.PRIVATE_FIELDS == frozenset({"steps"})
+def test_unknown_private_field_name_prevents_server_import(tmp_path, monkeypatch):
+    # Fails closed: a bad name stops the server instead of leaving that metric exposed (see
+    # tests/test_private_fields_config.py).
+    with pytest.raises(ValueError, match="'not_a_real_field'"):
+        _import_server_with_private_fields(tmp_path, monkeypatch, "not_a_real_field, steps")
 
 
 def test_server_tools_work_end_to_end_against_an_encrypted_database(tmp_path, monkeypatch):

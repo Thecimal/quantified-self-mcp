@@ -164,7 +164,7 @@ You can also redact specific sensitive metrics from being exposed to any AI clie
 ```bash
 export HEALTH_PRIVATE_FIELDS=weight_kg,mood
 ```
-*Private field values remain stored in SQLite (in plaintext) for your own records, and are withheld from tool results and analytics. This is a filter on what tools return, not a security boundary: some metadata about private entries (for example when they were logged) can still be visible to a connected client, a misspelled field name disables the protection, and the write tools can still change private metrics. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).*
+*Private field values remain stored in SQLite (in plaintext) for your own records, and are withheld from tool results and analytics. This is a filter on what tools return, not a security boundary: some metadata about private entries (for example when they were logged) can still be visible to a connected client, an unknown or misspelled field name (names are case-sensitive and comma-separated) stops the server at start-up with an error listing the valid names instead of silently leaving that metric exposed, and the write tools can still change private metrics. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).*
 
 **Encryption at rest is optional and off by default.** `health.db` is an ordinary SQLite file unless you set `HEALTH_DB_PASSPHRASE` and install the optional SQLCipher package (`pip install quantified-self-mcp[encryption]`); then the database, its write-ahead log and `quantified-self-backup` files are encrypted. CSV files from `export_health_data_csv` are never encrypted. Full-disk encryption is the recommended baseline either way.
 

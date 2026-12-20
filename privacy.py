@@ -9,38 +9,41 @@ always reports them as null (in both "rows" and "summary"), and the
 even the write tools' own responses can't leak a value back to the
 model. The actual value is still written to and kept in the database
 (so e.g. weight_kg can still be logged for your own records), just never
-read back through the MCP tools. Unknown names are logged and ignored
-rather than crashing the server, since a typo in this config shouldn't
-take down the whole thing.
+read back through the MCP tools.
 
-Moved out of server.py verbatim — no behavior, parsing, or redaction
-semantics changed. See server.py for where these are used.
+The setting fails closed: a name that is not a metric in metric_registry
+(a typo such as "weight" for "weight_kg", a different case such as
+"Mood", or another separator such as "mood;weight_kg") raises ValueError
+when this module is imported. server.py imports it at module level, so
+the server stops before it can accept a tool call instead of running
+with that metric exposed. Names are case-sensitive; whitespace around a
+name and empty entries (e.g. a trailing comma) are ignored.
+
+See server.py for where these are used.
 """
 
-import logging
 import os
 
 from metric_registry import INT_METRIC_KEYS, METRIC_KEYS
 
-# Uses server.py's own logger name, not a new one, so a warning here
-# shows up under the same logger identity it always has — this module is
-# always imported by server.py (directly or transitively), which is what
-# configures logging.basicConfig; a standalone import of privacy.py alone
-# would fall back to logging's lastResort handler for this warning, same
-# as any other unconfigured logger.
-logger = logging.getLogger("quantified-self-mcp")
-
 
 def _parse_private_fields(raw: str) -> frozenset[str]:
+    """Parse a HEALTH_PRIVATE_FIELDS value into the set of private metric names.
+
+    Raises ValueError, naming every unknown name and listing the valid ones, if
+    any name is not in METRIC_KEYS. An empty or blank value means no private fields.
+    """
     names = {name.strip() for name in raw.split(",") if name.strip()}
     unknown = names - set(METRIC_KEYS)
     if unknown:
-        logger.warning(
-            "HEALTH_PRIVATE_FIELDS contains unknown field(s) %s; ignoring. Valid fields: %s",
-            sorted(unknown),
-            ", ".join(METRIC_KEYS),
+        raise ValueError(
+            "HEALTH_PRIVATE_FIELDS contains unknown metric name(s): "
+            + ", ".join(repr(name) for name in sorted(unknown))
+            + ". Refusing to start, since those fields would not be protected. Names are case-sensitive and "
+            + "comma-separated. Valid names: "
+            + ", ".join(METRIC_KEYS)
         )
-    return frozenset(names & set(METRIC_KEYS))
+    return frozenset(names)
 
 
 PRIVATE_FIELDS = _parse_private_fields(os.environ.get("HEALTH_PRIVATE_FIELDS", ""))

@@ -7,6 +7,12 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+**Upgrading:** the server now refuses to start if `HEALTH_PRIVATE_FIELDS` names a metric it does not know. Check the value against the error message, which lists the valid names.
+
+### Security
+
+- **`HEALTH_PRIVATE_FIELDS` fails closed** — an unknown name (a typo such as `weight` for `weight_kg`, a different case such as `Mood`, or a separator other than a comma) used to be logged and ignored, so the server ran with that metric exposed. It now raises an error naming the unknown fields and listing the valid ones, and the server stops before accepting any tool call. Valid, empty and unset values behave as before (`tests/test_private_fields_config.py`).
+
 ## [0.11.2] - 2026-12-19
 
 Documentation and package metadata only; no code changes.
