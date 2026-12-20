@@ -483,10 +483,10 @@ def test_connect_oauth_runs_pkce_and_stores_tokens_in_the_keychain(keychain):
 def test_environment_variable_wins_over_the_keychain(keychain, monkeypatch):
     keychain.set_password(credentials.SERVICE_NAME, "oura:token", "from-keychain")
     assert credentials.get_secret("oura") == "from-keychain"
-    assert credentials.secret_source("oura") == "keychain"
+    assert credentials.credential_location("oura") == "keychain"
     monkeypatch.setenv("QS_OURA_TOKEN", "from-env")
     assert credentials.get_secret("oura") == "from-env"
-    assert credentials.secret_source("oura") == "env"
+    assert credentials.credential_location("oura") == "env"
     assert credentials.env_var("listen") == "QS_LISTEN_TOKEN"
 
 
@@ -695,13 +695,34 @@ def test_cli_schedule_print_writes_nothing(tmp_path, capsys, monkeypatch):
     assert "OnUnitActiveSec=21600s" in out and not (tmp_path / ".config").exists()
 
 
-def test_cli_connect_listen_stores_a_token_once(keychain, capsys):
+def test_cli_connect_listen_prints_a_new_token_once_to_a_terminal(keychain, capsys, monkeypatch):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
     assert sync_cli.main(["connect", "listen"]) == 0
     token = keychain.get_password(credentials.SERVICE_NAME, "listen:token")
     assert token and len(token) >= 24 and token in capsys.readouterr().out
     assert sync_cli.main(["connect", "listen"]) == 0
-    assert token not in capsys.readouterr().out  # not printed again without --show
+    assert token not in capsys.readouterr().out  # never printed again
     assert keychain.get_password(credentials.SERVICE_NAME, "listen:token") == token
+
+    assert sync_cli.main(["connect", "listen", "--rotate"]) == 0
+    rotated = keychain.get_password(credentials.SERVICE_NAME, "listen:token")
+    assert rotated != token and rotated in capsys.readouterr().out
+
+
+def test_cli_connect_listen_refuses_to_print_a_token_into_a_log_or_pipe(keychain, capsys, monkeypatch):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+    assert sync_cli.main(["connect", "listen"]) == 1
+    captured = capsys.readouterr()
+    assert "non-interactive" in captured.err and "Bearer" not in captured.out + captured.err
+    assert keychain.get_password(credentials.SERVICE_NAME, "listen:token") is None  # nothing generated or stored
+
+
+def test_cli_has_no_way_to_print_a_stored_token(keychain, capsys):
+    keychain.set_password(credentials.SERVICE_NAME, "listen:token", LISTEN_TOKEN)
+    with pytest.raises(SystemExit):
+        sync_cli.main(["connect", "listen", "--show"])
+    assert sync_cli.main(["connect", "listen"]) == 0
+    assert LISTEN_TOKEN not in capsys.readouterr().out
 
 
 def test_cli_listen_creates_the_database_directory(tmp_path, monkeypatch):
