@@ -158,7 +158,7 @@ Most health apps either trap your data in a closed cloud dashboard or feed raw n
 | **Atomic Snapshots** | ⚠️ Manual exports | ❌ None | ✅ **WAL-safe backup/restore** |
 
 ### 🔒 Local Storage vs. Where Inference Runs
-Your database and MCP server run locally in SQLite with no proprietary health cloud, and this project's own code makes no network calls and sends no telemetry (optional local call logging is off unless you set `QS_TOOL_TELEMETRY_PATH`). The FastMCP framework it runs on may check PyPI for a newer FastMCP release at start-up; set `FASTMCP_CHECK_FOR_UPDATES=off` to disable that. **Local storage is not local inference:** if you connect a cloud assistant (like Claude Desktop or Cursor), the JSON returned by tool calls goes to that LLM provider. For end-to-end local privacy, pair the server with a local model via **LM Studio** or **Ollama**.
+Your database and MCP server run locally in SQLite with no proprietary health cloud. The MCP server makes no network calls and sends no telemetry (optional local call logging is off unless you set `QS_TOOL_TELEMETRY_PATH`). The only outbound requests this project makes come from the optional `quantified-self-sync` CLI: `connect oura` and `sync` contact Oura's API when you run or schedule them (see [Live Auto-Sync](#live-auto-sync)). The FastMCP framework it runs on may check PyPI for a newer FastMCP release at start-up; set `FASTMCP_CHECK_FOR_UPDATES=off` to disable that. **Local storage is not local inference:** if you connect a cloud assistant (like Claude Desktop or Cursor), the JSON returned by tool calls goes to that LLM provider. For end-to-end local privacy, pair the server with a local model via **LM Studio** or **Ollama**.
 
 You can also redact specific sensitive metrics from being exposed to any AI client:
 ```bash
@@ -239,7 +239,7 @@ Every adapter below is exercised by the test suite against synthetic or vendor-d
 | **HealthSave** | CSV / JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/healthsave_sample.csv`; free exports cover up to 7 days at a time, longer ranges need its one-time Pro purchase |
 | **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; HRV from `hrvValue` / `lastNightAvg` is stored as `unknown` (the export doesn't say which statistic it is); real-account validation wanted (see Contributing) |
 | **Fitbit** | Google Takeout JSON / CSV | 🔬 Real-export tested (JSON) | Daily steps, sleep, resting heart rate, heart rate and workouts checked against real Fitbit Versa 2 exports from 16 people ([PMData](https://doi.org/10.1145/3339825.3394926)), which found and fixed repeated sleep logs being counted twice; the newer Takeout CSV summaries are synthetic-tested only |
-| **Oura** | API v2 JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures, not the live Oura API |
+| **Oura** | API v2 JSON, or live sync (`quantified-self-sync`) | 🧪 Synthetic/fixture-tested | Adapter and sync connector tested against generated fixtures and a mocked API, not the live Oura API |
 | **Health Connect** | JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
 | **Google Fit** | Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
 | **WHOOP** | Developer API v2 JSON | 🧪 Synthetic/fixture-tested, explicitly unverified | Written from WHOOP's published API docs; **not tried against a real account** ([docs/importing.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md)) |
@@ -298,6 +298,28 @@ Run anytime to check your Python runtime, database version, and environment conf
 quantified-self-doctor
 ```
 
+### Live Auto-Sync
+`quantified-self-sync` keeps `health.db` current without manual exports. Everything it fetches goes through the same adapters and import pipeline as `quantified-self-init-db`, so deduplication, provenance and evidence checks behave exactly as for a file import. Credentials live in your OS keychain, never in the database.
+
+```bash
+pip install 'quantified-self-mcp[sync]'       # OS keychain support (keyring)
+
+# Oura (API v2). Oura requires OAuth2: register an app at https://cloud.ouraring.com/oauth/applications
+# with the redirect URI http://127.0.0.1:8789/callback, then:
+quantified-self-sync connect oura             # opens the consent page; tokens go to the keychain
+quantified-self-sync sync                     # incremental; the first run pulls the last 30 days (--days N)
+
+# Apple Health, pushed from the phone by Health Auto Export or an iOS Shortcut
+quantified-self-sync connect listen           # creates the receiver's bearer token
+quantified-self-sync listen                   # POST /ingest/apple-health on 127.0.0.1:8787
+
+# Run sync every 6 hours with launchd (macOS) or systemd --user (Linux); no Docker
+quantified-self-sync schedule install --every 6h
+quantified-self-sync status                   # cursor, last success and last error per stream
+```
+
+Oura's `daily_activity`, `sleep` and `workout` collections are synced (steps, sleep duration, RMSSD HRV, lowest night heart rate, workout minutes). On a headless machine, put credentials in environment variables instead of the keychain: `QS_OURA_TOKEN` (a bearer token, used as is and never refreshed) and `QS_LISTEN_TOKEN`. See [Automated Apple Health Sync](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md) to set up the phone, and [Adding a Connector](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adding-a-connector.md) to contribute one.
+
 ### Optional HTTP Transport
 stdio is the default and needs no configuration. Setting `PORT` (or `--transport http --port 8000`) serves MCP over HTTP at `http://127.0.0.1:<port>/mcp`. **HTTP has no authentication**, so keep it on loopback.
 
@@ -320,7 +342,7 @@ Deep-dive documentation and technical specs:
 * **[Complete Tool Catalog (20 Tools)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md)**
 * **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md)** · [HRV measurement algorithms](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md#hrv-measurement-algorithm)
 * **[Fixtures & Real-Data Tests](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/fixtures.md)** · [Adapter Validation Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md) · [Known Limitations](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/limitations.md)
-* **[Automated Apple Health Sync (iOS Shortcuts & `launchd`/`cron`)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md)**
+* **[Automated Apple Health Sync (webhook receiver, iOS Shortcuts & `launchd`/`cron`)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md)** · [Adding a Sync Connector](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adding-a-connector.md)
 * **[Client Setup Guides](https://github.com/Thecimal/quantified-self-mcp/tree/main/docs/clients)**
 * **[Security Policy](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md)** · [Threat Model](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/security/THREAT_MODEL.md) · [Data Flow](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/security/DATA_FLOW.md) · [Readiness Assessment (internal, not a certification)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/security/SECURITY_READINESS.md)
 * **[Contribution Guidelines](https://github.com/Thecimal/quantified-self-mcp/blob/main/CONTRIBUTING.md)**

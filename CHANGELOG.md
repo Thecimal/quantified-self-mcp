@@ -7,9 +7,21 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+**Upgrading:** this release migrates the database to schema version 12, which adds the `sync_state` table. Older releases open a migrated database with a warning and leave it as it is.
+
 **Upgrading:** the server now refuses to start if `HEALTH_PRIVATE_FIELDS` names a metric it does not know. Check the value against the error message, which lists the valid names.
 
 **Upgrading (HTTP transport only):** requests are now refused with 403 unless their `Host` is `localhost`, `127.0.0.1`, `::1` or listed in the new `HEALTH_HTTP_ALLOWED_HOSTS`, and any request carrying an `Origin` is refused unless it is listed in the new `HEALTH_HTTP_ALLOWED_ORIGINS`. A deployment reached under another name (a non-loopback `FASTMCP_HOST`, a reverse proxy, `uvicorn server:app` on a platform) must set `HEALTH_HTTP_ALLOWED_HOSTS`; a browser-based client must have its exact origin in `HEALTH_HTTP_ALLOWED_ORIGINS`. stdio is unaffected.
+
+### Added
+
+- **Live auto-sync (`quantified-self-sync`)**: sync without manual exports, with storage, credentials and analytics kept local. Everything it fetches goes through the existing adapters, the canonical contract and the import path (`init_db.import_adapted`, extracted from `init_health_db` without changing it). Deduplication, provenance, source resolution and evidence checks therefore treat synced data exactly like a file import, and a sync that overlaps an earlier import of the same source does not double-count.
+  - **Oura v2 connector**: pulls `daily_activity`, `sleep` and `workout` incrementally from a per-stream cursor (first sync: last 30 days, `--days`; then from two days before the cursor, because Oura revises recent days), following `next_token` pages. Oura retired personal access tokens in December 2025, so `connect oura` runs OAuth2 (authorization code with PKCE) through a loopback redirect on `127.0.0.1:8789` and refreshes and rotates the token automatically. `QS_OURA_TOKEN` accepts an existing bearer token. Oura's `daily_sleep` and `daily_readiness` hold only scores, which no tracked metric represents, so sleep values come from the `sleep` collection.
+  - **Apple Health webhook receiver**: `listen` accepts Health Auto Export / iOS Shortcut JSON on `POST /ingest/apple-health` (bearer token, 16 MiB cap, `127.0.0.1:8787` by default) and loads it like `--source health-auto-export`. `GET /health` reports only `{"status": "ok"}`.
+  - **Native scheduling**: `schedule install --every 6h` writes and loads a launchd agent (macOS) or a systemd --user timer (Linux); `schedule uninstall` removes it. No credential is written into the job.
+  - **Credentials** are kept in the OS keychain through the optional `keyring` package (`pip install 'quantified-self-mcp[sync]'`), or read from `QS_<PROVIDER>_TOKEN`-style environment variables. They are never stored in `health.db` or a file, and a plaintext keychain backend is refused.
+  - **`sync_state` table** (schema migration 12): cursor, last success, status and a sanitised last error per (provider, stream); `quantified-self-sync status` shows it.
+  - **Connector framework**: `connectors/` (registry, `SyncConnector` protocol, `run_sync`, OAuth2 PKCE loopback helper, HTTPS-only stdlib transport) and [docs/adding-a-connector.md](docs/adding-a-connector.md). Tests use a mocked API and an in-memory keychain and make no network calls (`tests/test_sync_connectors.py`).
 
 ### Security
 

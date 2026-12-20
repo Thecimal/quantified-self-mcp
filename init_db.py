@@ -74,9 +74,9 @@ import sys
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
-from import_adapters import ADAPTERS, RowError, detect_adapter
+from import_adapters import ADAPTERS, AdaptedImport, RowError, detect_adapter
 from ingest import normalize_batch
 from logic import (
     connect_writable,
@@ -466,65 +466,14 @@ def init_health_db(
         adapted = _read_source_or_record_failure(
             db_path, adapter_name, source_path, ADAPTERS[adapter_name], source_path
         )
-        parsed_rows, skipped = [], adapted.skipped
-        skipped_days: set[str] = set()
-        for row in adapted.rows:
-            try:
-                validate_metrics({k: v for k, v in row.items() if k != "date"})
-                parsed_rows.append(row)
-            except ValueError as exc:
-                print(f"Skipping {source_path} date {row.get('date')}: {exc}", file=sys.stderr)
-                skipped += 1
-                skipped_days.add(row["date"])
+        parsed_rows, skipped, raw_measurements = _validate_adapted(adapted, source_path)
         present_columns = adapted.present_columns
-        # daily_metrics is projected from the raw observations, not from the
-        # day rows, so "skipping" a day must also drop its raw rows -- otherwise
-        # a day reported as skipped (e.g. a daily total out of bounds) is
-        # imported anyway.
-        raw_measurements = [m for m in adapted.raw_measurements if m["timestamp"][:10] not in skipped_days]
         unsupported_types = adapted.unsupported_types
 
     conn = connect_writable(db_path)
     try:
         ensure_schema(conn)
-        raw_metric_names = frozenset(m["metric"] for m in raw_measurements)
-        daily_rows = measurement_rows_from_daily(parsed_rows, skip_metrics=raw_metric_names)
-        # source_type wasn't part of AdaptedImport.raw_measurements' own
-        # shape (see import_adapters.py) -- every provenance-aware source
-        # so far is a wearable, so this stamps that in, same as the old
-        # per-row insert_measurement call used to.
-        raw_measurements = [{**m, "source_type": m.get("source_type", "wearable")} for m in raw_measurements]
-        # Merged into a single import_measurements call (rather than
-        # one for daily_rows and one for raw_measurements) so --replace's
-        # "wipe every row this importer has ever written first" only
-        # happens once, against the full set -- two separate calls would
-        # have the second wipe out what the first had just inserted. See
-        # logic.measurement_rows_from_daily's skip_metrics param for why
-        # daily_rows never duplicates a metric raw_measurements already
-        # covers.
-        import_id = record_import_start(conn, adapter_name, source_path, coverage_before=dataset_coverage(conn))
-        try:
-            stats = import_measurements(conn, adapter_name, daily_rows + raw_measurements, replace=replace)
-        except BaseException as exc:
-            try:
-                record_import_finish(conn, import_id, "failed", error=_load_failure_reason(exc))
-            except Exception:
-                print("Warning: could not record the failed import in the imports table.", file=sys.stderr)
-            raise
-        record_import_finish(
-            conn,
-            import_id,
-            "succeeded",
-            rows_loaded=len(parsed_rows),
-            rows_skipped=skipped,
-            measurements_written=stats["added"] + stats["updated"],
-            records_seen=stats["seen"],
-            records_added=stats["added"],
-            records_updated=stats["updated"],
-            records_unchanged=stats["unchanged"],
-            records_removed=stats["removed"],
-            coverage_after=dataset_coverage(conn),
-        )
+        stats = _load_rows(conn, adapter_name, source_path, parsed_rows, skipped, raw_measurements, replace)
     finally:
         conn.close()
 
@@ -542,6 +491,102 @@ def init_health_db(
         f"Import: {stats['added']} added, {stats['updated']} updated, "
         f"{stats['unchanged']} unchanged, {stats['removed']} removed."
     )
+
+
+def _validate_adapted(adapted: AdaptedImport, source_path: Path) -> tuple[list[dict], int, list[dict]]:
+    """Check an adapter's day rows against the metric bounds. Returns (parsed_rows, skipped, raw_measurements):
+    the rows that passed, the adapter's own skip count plus the rows that failed, and the raw observations of
+    the days that passed."""
+    parsed_rows: list[dict] = []
+    skipped = adapted.skipped
+    skipped_days: set[str] = set()
+    for row in adapted.rows:
+        try:
+            validate_metrics({k: v for k, v in row.items() if k != "date"})
+            parsed_rows.append(row)
+        except ValueError as exc:
+            print(f"Skipping {source_path} date {row.get('date')}: {exc}", file=sys.stderr)
+            skipped += 1
+            skipped_days.add(row["date"])
+    # daily_metrics is projected from the raw observations, not from the
+    # day rows, so "skipping" a day must also drop its raw rows -- otherwise
+    # a day reported as skipped (e.g. a daily total out of bounds) is
+    # imported anyway.
+    raw_measurements = [m for m in adapted.raw_measurements if m["timestamp"][:10] not in skipped_days]
+    return parsed_rows, skipped, raw_measurements
+
+
+def _load_rows(
+    conn,
+    adapter_name: str,
+    source_path: Path,
+    parsed_rows: list[dict],
+    skipped: int,
+    raw_measurements: list[dict],
+    replace: bool,
+) -> dict[str, Any]:
+    """Write one parsed import to `conn` (already at the current schema) and record the run in `imports`, as
+    'succeeded' or, if the write raises, as 'failed' before re-raising. Returns import_measurements' stats."""
+    raw_metric_names = frozenset(m["metric"] for m in raw_measurements)
+    daily_rows = measurement_rows_from_daily(parsed_rows, skip_metrics=raw_metric_names)
+    # source_type wasn't part of AdaptedImport.raw_measurements' own
+    # shape (see import_adapters.py) -- every provenance-aware source
+    # so far is a wearable, so this stamps that in, same as the old
+    # per-row insert_measurement call used to.
+    raw_measurements = [{**m, "source_type": m.get("source_type", "wearable")} for m in raw_measurements]
+    # Merged into a single import_measurements call (rather than
+    # one for daily_rows and one for raw_measurements) so --replace's
+    # "wipe every row this importer has ever written first" only
+    # happens once, against the full set -- two separate calls would
+    # have the second wipe out what the first had just inserted. See
+    # logic.measurement_rows_from_daily's skip_metrics param for why
+    # daily_rows never duplicates a metric raw_measurements already
+    # covers.
+    import_id = record_import_start(conn, adapter_name, source_path, coverage_before=dataset_coverage(conn))
+    try:
+        stats = import_measurements(conn, adapter_name, daily_rows + raw_measurements, replace=replace)
+    except BaseException as exc:
+        try:
+            record_import_finish(conn, import_id, "failed", error=_load_failure_reason(exc))
+        except Exception:
+            print("Warning: could not record the failed import in the imports table.", file=sys.stderr)
+        raise
+    record_import_finish(
+        conn,
+        import_id,
+        "succeeded",
+        rows_loaded=len(parsed_rows),
+        rows_skipped=skipped,
+        measurements_written=stats["added"] + stats["updated"],
+        records_seen=stats["seen"],
+        records_added=stats["added"],
+        records_updated=stats["updated"],
+        records_unchanged=stats["unchanged"],
+        records_removed=stats["removed"],
+        coverage_after=dataset_coverage(conn),
+    )
+    return stats
+
+
+class ImportOutcome(NamedTuple):
+    stats: dict[str, Any]  # import_measurements' {"seen", "added", "updated", "unchanged", "removed", "verify"}
+    rows_loaded: int  # day rows that passed validation
+    skipped: int  # records or day rows the adapter or the bounds check skipped
+    present_columns: list[str]
+
+
+def import_adapted(
+    conn, adapter_name: str, source_path: Path, adapted: AdaptedImport, replace: bool = False
+) -> ImportOutcome:
+    """Load an adapter's output into an open writable connection through the same steps the
+    quantified-self-init-db CLI uses: the bounds check, import_measurements under `adapter_name` as the
+    importer, and a row in `imports`. For callers that parse a source themselves, such as the live sync
+    connectors (connectors/), so their data takes exactly the path a file import takes. source_path is only
+    recorded (its name and SHA-256) and used in messages."""
+    ensure_schema(conn)
+    parsed_rows, skipped, raw_measurements = _validate_adapted(adapted, source_path)
+    stats = _load_rows(conn, adapter_name, source_path, parsed_rows, skipped, raw_measurements, replace)
+    return ImportOutcome(stats, len(parsed_rows), skipped, list(adapted.present_columns))
 
 
 def main() -> None:

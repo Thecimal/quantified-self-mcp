@@ -26,7 +26,9 @@
   plus the `sqlcipher3-binary` package), and CSV exports are never encrypted.
 - **Local-first is not offline.** Data stays on your disk, but the MCP client
   you connect receives query results. Use a local model for an air-gapped setup.
-- **Imports are batch, not live sync.** Re-run ingest to refresh data.
+- **Live sync covers few sources.** `quantified-self-sync` pulls Oura and receives Apple Health data pushed
+  from the phone (Health Auto Export / iOS Shortcuts). Every other source is a batch import: re-run ingest to
+  refresh it. The Oura connector is tested against a mocked API only, not a live account.
 - **Backups.** Use `quantified-self-backup`; never copy `health.db` while the
   server is running (WAL mode).
 - TBD: timezone handling, maximum import size, unsupported Apple Health record

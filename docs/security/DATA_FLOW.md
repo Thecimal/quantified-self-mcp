@@ -134,6 +134,21 @@ mean "local inference".
   plaintext file; stored free text is returned verbatim (SEC-010, SEC-033); there
   is no record of what a client received (SEC-024).
 
+## Boundary 6b: Provider API or phone → live sync (optional)
+
+- **Data:** Oura API v2 JSON (`daily_activity`, `sleep`, `workout`) fetched by `quantified-self-sync sync`, or a
+  Health Auto Export payload POSTed to `quantified-self-sync listen`.
+- **Processing:** written to a 0600 file in a fresh 0700 temporary directory, parsed by the same adapter a file
+  import uses (`oura`, `health-auto-export`), then `init_db.import_adapted`; the file is deleted right after
+  parsing. Progress is kept in `sync_state` (provider, stream, cursor, timestamps, status, a sanitised error).
+- **Leaves the machine:** the Oura access token, client ID/secret and date-range queries, to Oura over HTTPS.
+  Nothing from the database is ever sent.
+- **Controls:** credentials in the OS keychain or `QS_*` environment variables, never in `health.db`;
+  HTTPS-only transport without redirects; webhook bearer token, body cap and loopback default bind
+  (`tests/test_sync_connectors.py`).
+- **Remaining risk:** the receiver speaks plain HTTP when bound beyond loopback; the transient payload file is
+  plaintext even when SQLCipher is in use; adapter warnings printed to the sync log can quote a rejected value.
+
 ## Boundary 7: MCP tool → AI client (transport)
 
 - **Data:** the tool result above, plus tool arguments coming back.
