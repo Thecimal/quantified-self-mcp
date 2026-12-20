@@ -53,7 +53,7 @@ class ExampleConnector:
         self._token = None
 
     def is_configured(self):
-        return credentials.secret_source(self.name, "token") is not None
+        return credentials.credential_location(self.name, "token") is not None
 
     def authenticate(self):
         self._token = credentials.get_secret(self.name, "token")

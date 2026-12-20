@@ -83,8 +83,9 @@ def get_secret(provider: str, key: str = "token") -> str | None:
     return stored or None
 
 
-def secret_source(provider: str, key: str = "token") -> str | None:
-    """Where get_secret would find the secret: "env", "keychain" or None. Never returns the secret."""
+def credential_location(provider: str, key: str = "token") -> str | None:
+    """Where get_secret would find the credential: "env", "keychain" or None. Never returns the credential itself,
+    so callers may print it (e.g. `quantified-self-sync status`)."""
     if os.environ.get(env_var(provider, key), "").strip():
         return "env"
     try:

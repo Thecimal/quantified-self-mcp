@@ -75,21 +75,30 @@ def _connect_oura(args: argparse.Namespace) -> int:
 def _connect_listen(args: argparse.Namespace) -> int:
     from connectors.listen import generate_listen_token
 
-    source = credentials.secret_source("listen", "token")
-    if source == "env":
+    location = credentials.credential_location("listen", "token")
+    if location == "env":
         print("QS_LISTEN_TOKEN is set; the listener uses it. Unset it to use a keychain token instead.")
         return 0
-    if source == "keychain" and not args.rotate:
-        if args.show:
-            print(credentials.get_secret("listen", "token"))
-        else:
-            print("A listener token is already in the keychain. Use --show to print it or --rotate to replace it.")
+    if location == "keychain" and not args.rotate:
+        print(
+            "A listener token is already in the keychain. It is never printed again: if you lost it, run "
+            "`quantified-self-sync connect listen --rotate` and update the phone."
+        )
         return 0
+    # A new token is printed exactly once so it can be typed into the phone, and only to a person at a terminal:
+    # never into a log file, a pipe, a service journal or CI output, where it would outlive this moment.
+    if not sys.stdout.isatty():
+        print(
+            "Refusing to print a new listener token to a non-interactive output (a log, a pipe or CI). Run this in "
+            "a terminal, or set QS_LISTEN_TOKEN to a random value of 24+ characters yourself.",
+            file=sys.stderr,
+        )
+        return 1
     token = generate_listen_token()
     credentials.set_secret("listen", "token", token)
     print("Listener token stored in the OS keychain. Configure the phone to send this header:")
     print(f"  Authorization: Bearer {token}")
-    print("It is shown once; `quantified-self-sync connect listen --show` prints it again.")
+    print("It is shown only this once. If you lose it, run `quantified-self-sync connect listen --rotate`.")
     return 0
 
 
@@ -158,7 +167,7 @@ def cmd_status(args: argparse.Namespace) -> int:
     finally:
         conn.close()
     for name in ["listen", *list_connectors()]:
-        source = credentials.secret_source(name, "token")
+        source = credentials.credential_location(name, "token")
         print(f"{name}: credentials {'from ' + source if source else 'not configured'}")
     if not states:
         print("No sync has run yet.")
@@ -245,8 +254,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--access-token", action="store_true", help="Oura: store an existing bearer token instead of OAuth2")
     p.add_argument("--redirect-port", type=int, default=8789, help="Oura: loopback redirect port (default 8789)")
     p.add_argument("--no-browser", action="store_true", help="print the authorization URL without opening it")
-    p.add_argument("--rotate", action="store_true", help="listen: replace the existing token")
-    p.add_argument("--show", action="store_true", help="listen: print the stored token")
+    p.add_argument("--rotate", action="store_true", help="listen: replace the existing token (printed once)")
     p.set_defaults(func=cmd_connect)
 
     p = sub.add_parser("disconnect", help="delete a provider's credentials from the keychain")

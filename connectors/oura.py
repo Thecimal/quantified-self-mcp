@@ -97,7 +97,7 @@ class OuraConnector:
     # ---- credentials -------------------------------------------------------------------------------------------
 
     def is_configured(self) -> bool:
-        return credentials.secret_source(PROVIDER, "token") is not None
+        return credentials.credential_location(PROVIDER, "token") is not None
 
     def _client_credentials(self) -> tuple[str, str] | None:
         client_id = credentials.get_secret(PROVIDER, "client_id")
@@ -105,7 +105,7 @@ class OuraConnector:
         return (client_id, client_secret) if client_id and client_secret else None
 
     def authenticate(self) -> None:
-        source = credentials.secret_source(PROVIDER, "token")
+        source = credentials.credential_location(PROVIDER, "token")
         stored = credentials.get_secret(PROVIDER, "token")
         if not stored:
             raise AuthError(
