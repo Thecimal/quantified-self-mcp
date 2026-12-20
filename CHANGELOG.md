@@ -7,11 +7,15 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+Live auto-sync: Oura data is pulled and Apple Health data pushed from the phone straight into the local database, with no manual exports, through the same import pipeline as a file. This release also brings two security changes that alter behaviour on upgrade: an invalid `HEALTH_PRIVATE_FIELDS` now stops the server, and the HTTP transport validates `Host` and `Origin`. See Upgrading.
+
 **Upgrading:** this release migrates the database to schema version 12, which adds the `sync_state` table. Older releases open a migrated database with a warning and leave it as it is.
 
 **Upgrading:** the server now refuses to start if `HEALTH_PRIVATE_FIELDS` names a metric it does not know. Check the value against the error message, which lists the valid names.
 
-**Upgrading (HTTP transport only):** requests are now refused with 403 unless their `Host` is `localhost`, `127.0.0.1`, `::1` or listed in the new `HEALTH_HTTP_ALLOWED_HOSTS`, and any request carrying an `Origin` is refused unless it is listed in the new `HEALTH_HTTP_ALLOWED_ORIGINS`. A deployment reached under another name (a non-loopback `FASTMCP_HOST`, a reverse proxy, `uvicorn server:app` on a platform) must set `HEALTH_HTTP_ALLOWED_HOSTS`; a browser-based client must have its exact origin in `HEALTH_HTTP_ALLOWED_ORIGINS`. stdio is unaffected.
+**Upgrading (HTTP transport only):** requests are now refused with 403 unless their `Host` is `localhost`, `127.0.0.1`, `::1` or listed in the new `HEALTH_HTTP_ALLOWED_HOSTS`, and any request carrying an `Origin` is refused unless it is listed in the new `HEALTH_HTTP_ALLOWED_ORIGINS`. A deployment reached under another name (a non-loopback `FASTMCP_HOST`, a reverse proxy, `uvicorn server:app` on a platform) must set `HEALTH_HTTP_ALLOWED_HOSTS`, except for a Fly.io / Manufact app's own `<FLY_APP_NAME>.fly.dev` hostname, which is trusted automatically; a browser-based client must have its exact origin in `HEALTH_HTTP_ALLOWED_ORIGINS`. stdio is unaffected.
 
 ### Added
 

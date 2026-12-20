@@ -6,6 +6,8 @@
 
 A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Every analytical result carries source provenance, coverage/gap checks, and a `ClaimEvidence` tier — not just a number. Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
 
+**New in 0.12: [live auto-sync](#live-auto-sync).** Pull your Oura data and receive Apple Health pushes from your phone with no manual exports, on a launchd/systemd schedule. Tokens stay in your OS keychain and data stays in your local SQLite.
+
 <!-- mcp-name: io.github.Thecimal/quantified-self-mcp -->
 
 <p align="center">
@@ -13,6 +15,8 @@ A local-first Model Context Protocol (MCP) server for personal health exports (A
   <a href="https://github.com/Thecimal/quantified-self-mcp/actions/workflows/codeql.yml"><img src="https://github.com/Thecimal/quantified-self-mcp/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
   <a href="https://pypi.org/project/quantified-self-mcp/"><img src="https://img.shields.io/pypi/v/quantified-self-mcp.svg" alt="PyPI"></a>
   <a href="https://pypi.org/project/quantified-self-mcp/"><img src="https://img.shields.io/pypi/pyversions/quantified-self-mcp.svg" alt="Python Versions"></a>
+  <a href="https://pypi.org/project/quantified-self-mcp/"><img src="https://img.shields.io/pypi/dm/quantified-self-mcp.svg" alt="PyPI Downloads"></a>
+  <a href="https://github.com/Thecimal/quantified-self-mcp/stargazers"><img src="https://img.shields.io/github/stars/Thecimal/quantified-self-mcp?style=flat" alt="GitHub Stars"></a>
   <a href="https://github.com/Thecimal/quantified-self-mcp/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Thecimal/quantified-self-mcp" alt="License"></a>
   <a href="https://glama.ai/mcp/servers/Thecimal/quantified-self-mcp"><img src="https://glama.ai/mcp/servers/Thecimal/quantified-self-mcp/badges/score.svg" alt="Glama Score"></a>
   <a href="https://m8ven.ai/mcp/thecimal-quantified-self-mcp-v6tlvp"><img src="https://m8ven.ai/badge/mcp/thecimal-quantified-self-mcp-v6tlvp" alt="M8ven Score"></a>
@@ -26,6 +30,7 @@ A local-first Model Context Protocol (MCP) server for personal health exports (A
   <a href="#-why-quantified-self-mcp"><b>💡 Why This?</b></a> •
   <a href="#-data-quality-caveats--provenance"><b>🔎 Data-Quality Checks</b></a> •
   <a href="#-supported-data--integrations"><b>📊 Supported Data</b></a> •
+  <a href="#live-auto-sync"><b>🔄 Live Auto-Sync</b></a> •
   <a href="https://github.com/Thecimal/quantified-self-mcp/discussions"><b>💬 Community & Discussions</b></a> •
   <a href="docs/"><b>📚 Documentation</b></a>
 </p>
@@ -122,7 +127,7 @@ quantified-self-init-db whoop.json --source whoop  # WHOOP Developer API (v2, sy
 quantified-self-init-db your-health-data.csv       # CSV
 ```
 
-> **Important:** **Upgrading from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`, since its source field was never recorded. Re-run the import for each HRV source to restore it; re-imported values replace the old ones. If you import Fitbit data, upgrade to 0.11.1 or later and re-import: it corrects nights that were counted twice.
+> **Important:** **Upgrading to 0.12?** The database migrates to schema version 12 on first start. An unknown name in `HEALTH_PRIVATE_FIELDS` now stops the server instead of leaving that metric exposed. The HTTP transport refuses requests whose `Host` or `Origin` isn't trusted; see [Optional HTTP Transport](#optional-http-transport) (stdio is unaffected). **Coming from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`; re-run the import for each HRV source. Fitbit users: re-import once on 0.11.1 or later to fix nights that were counted twice.
 
 ### 3. Verify Setup
 
@@ -141,6 +146,16 @@ Open your MCP-connected assistant and ask questions in plain English:
 "Why did my HRV drop last week?"
 "What patterns exist between my workout minutes and sleep quality?"
 "Which of my health metrics changed the most this month?"
+```
+
+### 5. Keep It Current Automatically (Optional)
+
+Skip re-exporting: sync Oura and receive Apple Health pushes, on a schedule (details in [Live Auto-Sync](#live-auto-sync)):
+
+```bash
+pip install 'quantified-self-mcp[sync]'
+quantified-self-sync connect oura                  # OAuth2 in the browser; tokens go to your OS keychain
+quantified-self-sync schedule install --every 6h   # launchd (macOS) or systemd --user (Linux)
 ```
 
 ---
@@ -235,7 +250,7 @@ Every adapter below is exercised by the test suite against synthetic or vendor-d
 | Integration | Import format | Validation status | Notes |
 | :--- | :--- | :--- | :--- |
 | **Apple Health** | `.zip` / `export.xml` | 🧪 Synthetic/fixture-tested | Stream-parsed via `iterparse`; tests use a generated `export.xml`, not a real device export |
-| **Health Auto Export** | JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/health_auto_export_sample.json` |
+| **Health Auto Export** | JSON file, or pushed live to `quantified-self-sync listen` | 🧪 Synthetic/fixture-tested | Tested against `sample_data/health_auto_export_sample.json`, as a file and through the webhook receiver |
 | **HealthSave** | CSV / JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/healthsave_sample.csv`; free exports cover up to 7 days at a time, longer ranges need its one-time Pro purchase |
 | **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; HRV from `hrvValue` / `lastNightAvg` is stored as `unknown` (the export doesn't say which statistic it is); real-account validation wanted (see Contributing) |
 | **Fitbit** | Google Takeout JSON / CSV | 🔬 Real-export tested (JSON) | Daily steps, sleep, resting heart rate, heart rate and workouts checked against real Fitbit Versa 2 exports from 16 people ([PMData](https://doi.org/10.1145/3339825.3394926)), which found and fixed repeated sleep logs being counted twice; the newer Takeout CSV summaries are synthetic-tested only |

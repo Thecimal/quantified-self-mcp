@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quantified-self-mcp"
-version = "0.11.2"
-description = "Local-first MCP server for Apple Health, Garmin, Fitbit, Oura, WHOOP and Health Connect data, with evidence-aware analytics"
+version = "0.12.0"
+description = "Local-first MCP server for Apple Health, Garmin, Fitbit, Oura, WHOOP and Health Connect data, with live sync and evidence-aware analytics"
 readme = "README.md"
 requires-python = ">=3.10"
 license = {file = "LICENSE"}
@@ -27,8 +27,11 @@ keywords = [
     "garmin",
     "fitbit",
     "oura",
+    "oura-ring",
     "whoop",
     "health-connect",
+    "health-auto-export",
+    "auto-sync",
     "wearables",
     "hrv",
     "sleep",
