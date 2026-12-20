@@ -13,6 +13,7 @@ It imports health exports into a local SQLite database and lets MCP-compatible A
 - HRV records its measurement algorithm (SDNN or RMSSD). The two are different statistics, and analyses never combine them.
 - Storage and analytics stay on your machine; optional encryption at rest (SQLCipher).
 - The Fitbit importer is checked against real exports from 16 people (PMData); the other importers are fixture-tested.
+- Live auto-sync (quantified-self-sync): pulls Oura (API v2, OAuth2 with PKCE) incrementally and receives Apple Health data pushed from the phone (Health Auto Export / iOS Shortcuts) on a local bearer-token webhook, on a launchd or systemd schedule. Synced data goes through the same import pipeline as a file; tokens are kept in the OS keychain, never in the database.
 
 ## Tools
 
@@ -22,6 +23,8 @@ It imports health exports into a local SQLite database and lets MCP-compatible A
 
 pip install quantified-self-mcp
 quantified-self-init-db --demo
+pip install 'quantified-self-mcp[sync]'   # optional live sync
+quantified-self-sync connect oura
 
 ## Links
 
@@ -29,7 +32,9 @@ quantified-self-init-db --demo
 - PyPI: https://pypi.org/project/quantified-self-mcp/
 - Tool reference: https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md
 - Import guide: https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md
+- Live sync and Apple Health push: https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md
+- Adding a sync connector: https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adding-a-connector.md
 
 ## Keywords
 
-MCP, Model Context Protocol, MCP server, FastMCP, AI agents, Claude, quantified self, personal health data, wearables, Apple Health, Garmin, Fitbit, Oura, WHOOP, Health Connect, HRV, sleep, privacy-first, local-first, SQLite.
+MCP, Model Context Protocol, MCP server, FastMCP, AI agents, Claude, quantified self, personal health data, wearables, Apple Health, Garmin, Fitbit, Oura, WHOOP, Health Connect, HRV, sleep, privacy-first, local-first, SQLite, live sync, auto-sync, Oura API, Health Auto Export, webhook.
