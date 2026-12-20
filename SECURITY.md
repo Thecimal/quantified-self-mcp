@@ -116,10 +116,15 @@ today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
   releases are owner-only (`0600`). Files created by earlier releases keep the
   permissions they have; restrict them yourself if the machine is shared.
 - **`HEALTH_PRIVATE_FIELDS` is a filter on what tools return**, not a security
-  boundary. Private values stay in the database in plaintext, a misspelled name
-  disables the protection, and some metadata about private rows (for example when
-  they were logged) can still be visible to a connected client. The write tools
-  can still write or clear private metrics.
+  boundary. Private values stay in the database in plaintext, and some metadata
+  about private rows (for example when they were logged) can still be visible to
+  a connected client. The write tools can still write or clear private metrics.
+- **An invalid `HEALTH_PRIVATE_FIELDS` prevents start-up.** Every name must be a
+  metric the server knows (names are case-sensitive and comma-separated). An
+  unknown name, such as `weight` for `weight_kg`, stops the server with an error
+  naming it and listing the valid names, before any tool call is accepted.
+  Earlier releases logged a warning, ignored the name and kept running with that
+  metric exposed.
 - **The default transport is stdio**, which trusts the process that launched the
   server. There is no authentication and no per-tool permission system. The HTTP
   transport (enabled by setting `PORT` or `--transport http`) has no
