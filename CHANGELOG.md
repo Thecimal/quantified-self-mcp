@@ -7,9 +7,21 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-23
+
+Security hardening for `quantified-self-sync`, clearer importer validation documentation, and a SQLite-only regression guard.
+
 ### Security
 
 - **`quantified-self-sync` no longer prints a stored credential** (CodeQL `py/clear-text-logging-sensitive-data`). `connect listen --show` printed the webhook token from the keychain on demand, so any captured output (CI logs, terminal recordings, a service journal) could hold a credential that writes to the database. The option is removed: a new token is printed once, when it is generated, and only to an interactive terminal (otherwise the command refuses before generating anything). A lost token is replaced with `connect listen --rotate`. `credentials.secret_source()` is renamed `credential_location()`: it only ever returned "env", "keychain" or nothing, but its name made the output of `status` look like a secret to static analysis.
+
+### Changed
+
+- **README refined** — consolidated importer support and validation status into a single four-tier taxonomy (*Implemented*, *Fixture-tested*, *Real-export-tested*, *Independently validated*) and documented the one-time interactive token display and `--rotate` workflow for `quantified-self-sync connect listen`.
+
+### Added
+
+- **SQLite-only storage guard** — added a regression test asserting that tracked project files and package dependencies stay strictly SQLite-only (`sqlite3` + optional `sqlcipher3`).
 
 ## [0.12.0] - 2026-12-20
 
