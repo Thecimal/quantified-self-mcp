@@ -379,6 +379,35 @@ If Quantified Self MCP is useful to you, a ⭐ on [GitHub](https://github.com/Th
 
 ---
 
+### Importer Support & Validation
+
+The project currently implements importers for:
+
+- Apple Health XML
+- Android Health Connect JSON exports
+- Health Auto Export
+- WHOOP API v2 JSON
+- Oura API v2 JSON
+- Google Fit Takeout
+- Fitbit Takeout
+- Garmin Connect JSON/CSV
+- Generic CSV imports
+
+**Implementation does not imply real-world validation.**
+
+Validation status is tracked separately:
+
+- **Implemented:** Importer exists in the codebase.
+- **Fixture-tested:** Automated tests cover synthetic or sample data.
+- **Real-export-tested:** Tested against an actual device/account export.
+- **Independently validated:** Compatibility independently verified by an external tester.
+
+We welcome real-world export testing, sanitized sample files, compatibility reports, and contributions covering unsupported formats.
+
+Note: Garmin binary `.fit` files are not currently supported.
+
+---
+
 ## 📄 License
 
 Licensed under the [MIT License](https://github.com/Thecimal/quantified-self-mcp/blob/main/LICENSE).
