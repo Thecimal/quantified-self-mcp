@@ -4,7 +4,7 @@
 
 **Evidence-aware AI access to your personal health data — local storage, deterministic analytics, and claim-tier caveats so an AI agent can't present weak or incomplete data as a strong conclusion.**
 
-A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Every analytical result carries source provenance, coverage/gap checks, and a `ClaimEvidence` tier — not just a number. Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
+A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Every analytical result carries source provenance, coverage/gap checks, and a `ClaimEvidence` tier — not just a number. Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
 
 **New in 0.12: [live auto-sync](#live-auto-sync).** Pull your Oura data and receive Apple Health pushes from your phone with no manual exports, on a launchd/systemd schedule. Tokens stay in your OS keychain and data stays in your local SQLite.
 
@@ -243,9 +243,16 @@ Quantified Self MCP ships with 20 specialized tools spanning raw measurements, l
                          Local SQLite (health.db)
 ```
 
-### Integration Validation Maturity
+### Importer Support & Validation Status
 
-Every adapter below is exercised by the test suite against synthetic or vendor-documentation fixtures in `sample_data/`. Only the Fitbit importer has also been checked against real exports ([real-data tests](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/fixtures.md#real-data-tests)); for every other adapter, treat "works in tests" and "works on your real export" as separate claims. If you have a real export, an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap; see the [adapter validation guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md):
+**Implementation does not imply real-world validation.** Validation status is tracked separately across four levels:
+
+- **Implemented:** Importer exists in the codebase.
+- **Fixture-tested:** Automated tests cover synthetic or vendor-documentation sample data in `sample_data/`.
+- **Real-export-tested:** Tested against an actual device/account export.
+- **Independently validated:** Compatibility independently verified by an external tester.
+
+Currently, only the Fitbit JSON importer has been checked against real exports ([real-data tests](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/fixtures.md#real-data-tests)); every other importer is fixture-tested only, and Garmin binary `.fit` files are not currently supported. If you have a real export, an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) (counts only, never your health values) helps close that gap; see the [adapter validation guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md):
 
 | Integration | Import format | Validation status | Notes |
 | :--- | :--- | :--- | :--- |
@@ -325,7 +332,8 @@ quantified-self-sync connect oura             # opens the consent page; tokens g
 quantified-self-sync sync                     # incremental; the first run pulls the last 30 days (--days N)
 
 # Apple Health, pushed from the phone by Health Auto Export or an iOS Shortcut
-quantified-self-sync connect listen           # creates the receiver's bearer token
+quantified-self-sync connect listen           # creates and prints the bearer token once (interactive terminal only)
+quantified-self-sync connect listen --rotate  # replaces a lost token (stored tokens are never printed again)
 quantified-self-sync listen                   # POST /ingest/apple-health on 127.0.0.1:8787
 
 # Run sync every 6 hours with launchd (macOS) or systemd --user (Linux); no Docker
@@ -376,35 +384,6 @@ Contributions are warmly welcomed! We are actively looking for contributions in:
 Please review [`CONTRIBUTING.md`](https://github.com/Thecimal/quantified-self-mcp/blob/main/CONTRIBUTING.md) and [`CODE_OF_CONDUCT.md`](https://github.com/Thecimal/quantified-self-mcp/blob/main/CODE_OF_CONDUCT.md) before opening a pull request.
 
 If Quantified Self MCP is useful to you, a ⭐ on [GitHub](https://github.com/Thecimal/quantified-self-mcp) helps other people find it, and an [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) from your own export helps make it work for them.
-
----
-
-### Importer Support & Validation
-
-The project currently implements importers for:
-
-- Apple Health XML
-- Android Health Connect JSON exports
-- Health Auto Export
-- WHOOP API v2 JSON
-- Oura API v2 JSON
-- Google Fit Takeout
-- Fitbit Takeout
-- Garmin Connect JSON/CSV
-- Generic CSV imports
-
-**Implementation does not imply real-world validation.**
-
-Validation status is tracked separately:
-
-- **Implemented:** Importer exists in the codebase.
-- **Fixture-tested:** Automated tests cover synthetic or sample data.
-- **Real-export-tested:** Tested against an actual device/account export.
-- **Independently validated:** Compatibility independently verified by an external tester.
-
-We welcome real-world export testing, sanitized sample files, compatibility reports, and contributions covering unsupported formats.
-
-Note: Garmin binary `.fit` files are not currently supported.
 
 ---
 
