@@ -38,6 +38,8 @@ def health_db(tmp_path, monkeypatch):
     sys.modules.pop("tools.workouts", None)
     import server
 
+    server._ensure_db(server.HEALTH_DB_PATH)  # what the server lifespan does at start-up
+
     return server
 
 

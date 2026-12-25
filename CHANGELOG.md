@@ -7,6 +7,10 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Security
+
+- Tools that only read now open the database read-only. Schema setup and migrations run once at server start-up, which now fails if the database cannot be initialized.
+
 ## [0.12.1] - 2026-12-23
 
 Security hardening for `quantified-self-sync`, clearer importer validation documentation, and a SQLite-only regression guard.

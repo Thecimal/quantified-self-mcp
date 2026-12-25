@@ -606,7 +606,7 @@ def connect_writable(db_path: Any) -> sqlite3.Connection:
     """Open db_path for writing, with a busy_timeout set so a momentary
     lock from a concurrent writer causes a short wait instead of an
     immediate error. Used by every writer: init_db.py, log_daily_metric,
-    clear_metric, and the migration step in server.py's _ensure_db.
+    clear_metric, and schema initialization at server start-up.
 
     Transparently encrypted via SQLCipher if HEALTH_DB_PASSPHRASE is set
     — see "Database encryption" above this function.
@@ -623,44 +623,66 @@ def connect_writable(db_path: Any) -> sqlite3.Connection:
 def readonly_connection(db_path: Path) -> Iterator[sqlite3.Connection]:
     """Open db_path read-only so the caller cannot write to it.
 
-    Prefers SQLite's URI mode=ro, which enforces this at the driver level.
-    Falls back to a normal connection guarded by PRAGMA query_only if
-    mode=ro fails to open the file — which happens if a previous write left
-    a WAL/journal file pending recovery, something SQLite refuses to do
-    while read-only. The fallback still blocks writes, just via SQL rather
-    than the OS-level open flag. Either way, busy_timeout is set so a read
-    landing at the exact instant a write commits waits briefly rather than
-    failing immediately (WAL mode, enabled in ensure_schema, makes this
-    rare in the first place — readers don't normally block on a writer at
-    all). row_factory is set to row_class() (see there for why this
-    matters when the database is encrypted).
+    SQLite's URI mode=ro refuses writes at the file level, and PRAGMA query_only refuses them again at the SQL
+    level. There is no writable fallback: a database that cannot be opened read-only (missing, or holding a hot
+    rollback journal that needs recovery) raises the driver's error. Recovery is a write, so it belongs to
+    initialization (ensure_schema) or a write operation. A WAL database left by a crashed writer opens normally.
 
-    Moved here from server.py (which now just re-exports this) since none
-    of this is actually MCP-specific — it's the same database-opening
-    decision connect_writable makes, just read-only, and both need to
-    agree on which driver module is in play for a given HEALTH_DB_PASSPHRASE.
+    Never creates the file, runs DDL or migrates. row_factory is set to row_class() (see there for why this
+    matters when the database is encrypted), and the connection is closed on every path.
     """
     db_path = Path(db_path)
     module = _db_module()
-    uri = db_path.resolve().as_uri() + "?mode=ro"
+    conn = module.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        conn = module.connect(uri, uri=True)
-        _apply_encryption_key(conn, module, db_path)
-        conn.execute("SELECT 1")  # force the open now, not on the caller's first real query
-    except module.OperationalError:
-        logger.warning(
-            "Could not open %s read-only (likely a pending WAL/journal); falling back to a query_only connection.",
-            db_path,
-        )
-        conn = module.connect(str(db_path))
+        conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         _apply_encryption_key(conn, module, db_path)
         conn.execute("PRAGMA query_only = ON")
-    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-    conn.row_factory = row_class()
-    try:
+        conn.row_factory = row_class()
         yield conn
     finally:
         conn.close()
+
+
+# How long one process waits for another to finish initializing the schema. Longer than BUSY_TIMEOUT_MS
+# because a migration that rebuilds the projection of a large database can take a while.
+SCHEMA_LOCK_TIMEOUT_S = 120
+
+
+@contextmanager
+def _schema_lock(conn: sqlite3.Connection) -> Iterator[None]:
+    """Let one thread or process at a time initialize a database file: migrations are check-then-ALTER sequences
+    that two concurrent starts could otherwise both run. The lock is an exclusive transaction on the empty
+    side file `<database>.init-lock`, so it works on every platform and is released if the holder dies.
+    An in-memory database has no file and is not locked."""
+    path = next((file for _seq, name, file in conn.execute("PRAGMA database_list") if name == "main" and file), None)
+    if path is None:
+        yield
+        return
+    _create_owner_only(path + ".init-lock")
+    lock = sqlite3.connect(path + ".init-lock", timeout=SCHEMA_LOCK_TIMEOUT_S, isolation_level=None)
+    try:
+        lock.execute("BEGIN EXCLUSIVE")
+        yield
+    finally:
+        lock.close()  # closing rolls back, which releases the lock
+
+
+_PROJECTION_TRIGGERS = frozenset({"trg_measurements_ai", "trg_measurements_au", "trg_measurements_ad"})
+
+
+def ensure_write_ready(conn: sqlite3.Connection) -> None:
+    """For write operations. Initialization belongs to server start-up, so this only checks, and calls
+    ensure_schema when the database is not usable for a write: not yet initialized or older than this release
+    (created or restored after start-up), or missing a projection trigger (a bulk load killed between dropping
+    and reinstalling them). A healthy database is not touched. Reinstalling a missing trigger does not rebuild
+    rows the projection missed meanwhile."""
+    version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        return
+    installed = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'")}
+    if version < SCHEMA_VERSION or not _PROJECTION_TRIGGERS <= installed:
+        ensure_schema(conn)
 
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
@@ -690,6 +712,10 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     versa — the two only conflict if two writes land at the exact same
     instant, which busy_timeout above then covers.
 
+    One caller at a time per database file (see _schema_lock). This is
+    initialization: the server runs it at start-up, never on a read, and
+    write tools reach it only through ensure_write_ready.
+
     Also (re)installs the measurements -> daily_metrics trigger set on
     every call, via db_invariant.bootstrap() — cheap and idempotent for
     the same reason the rest of this function is (see db/invariant.py),
@@ -697,31 +723,32 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     first creates the narrow daily_metrics table: bootstrap() is what
     keeps the triggers installed, migrations only touch table DDL.
 
-    Safe and cheap to call on every startup/import — every migration is a
+    Safe to call on every startup/import — every migration is a
     no-op once already applied, and user_version already at SCHEMA_VERSION
     is the common case. Requires a writable connection; commits before
     returning.
     """
-    conn.execute("PRAGMA journal_mode = WAL")
-    current_version = conn.execute("PRAGMA user_version").fetchone()[0]
-    if current_version > SCHEMA_VERSION:
-        logger.warning(
-            "Database schema version %d is newer than this version of quantified-self-mcp expects (%d); "
-            "leaving it as-is. You may need to upgrade quantified-self-mcp.",
-            current_version,
-            SCHEMA_VERSION,
-        )
-        return
-    for version, _description, migrate in MIGRATIONS:
-        if version <= current_version:
-            continue
-        migrate(conn)
-        # Not parameterized: PRAGMA doesn't accept bound parameters, and
-        # `version` is always one of our own MIGRATIONS entries, never
-        # user input.
-        conn.execute(f"PRAGMA user_version = {version}")
-    conn.commit()
-    db_invariant.bootstrap(conn)
+    with _schema_lock(conn):
+        conn.execute("PRAGMA journal_mode = WAL")
+        current_version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if current_version > SCHEMA_VERSION:
+            logger.warning(
+                "Database schema version %d is newer than this version of quantified-self-mcp expects (%d); "
+                "leaving it as-is. You may need to upgrade quantified-self-mcp.",
+                current_version,
+                SCHEMA_VERSION,
+            )
+            return
+        for version, _description, migrate in MIGRATIONS:
+            if version <= current_version:
+                continue
+            migrate(conn)
+            # Not parameterized: PRAGMA doesn't accept bound parameters, and
+            # `version` is always one of our own MIGRATIONS entries, never
+            # user input.
+            conn.execute(f"PRAGMA user_version = {version}")
+        conn.commit()
+        db_invariant.bootstrap(conn)
 
 
 # Sentinel `measurements.source` value for a row written by

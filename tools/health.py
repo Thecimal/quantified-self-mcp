@@ -36,7 +36,7 @@ from logic import (
     connect_writable,
     daily_metrics_wide,
     db_error_types,
-    ensure_schema,
+    ensure_write_ready,
     numeric_stats,
     parse_date,
     resolve_range,
@@ -376,7 +376,7 @@ def register_health_tools(
         try:
             conn = connect_writable(db_path)
             try:
-                ensure_schema(conn)
+                ensure_write_ready(conn)
                 upsert_daily_metric_measurements(conn, day.isoformat(), provided)
                 rows = daily_metrics_wide(conn, metric_columns, day.isoformat(), day.isoformat())
                 row = rows[0] if rows else None
@@ -434,7 +434,7 @@ def register_health_tools(
         try:
             conn = connect_writable(db_path)
             try:
-                ensure_schema(conn)
+                ensure_write_ready(conn)
                 deleted = clear_daily_metric(conn, day.isoformat(), field)
                 rows = daily_metrics_wide(conn, metric_columns, day.isoformat(), day.isoformat())
                 row = rows[0] if rows else None

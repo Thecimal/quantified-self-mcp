@@ -41,15 +41,20 @@ def bootstrap(conn: sqlite3.Connection) -> None:
     logic.py's ensure_schema calls into this rather than duplicating it."""
     conn.executescript(_SCHEMA_PATH.read_text())
     _ensure_statistic_columns(conn)
-    conn.executescript(aggregation.generate_trigger_sql())
-    conn.commit()
+    install_triggers(conn)
 
 
 def install_triggers(conn: sqlite3.Connection) -> None:
     """(Re)install just the write-path triggers, without touching table DDL.
-    Used after a bulk import temporarily drops them (see bulk_insert_measurements)."""
-    conn.executescript(aggregation.generate_trigger_sql())
-    conn.commit()
+    Used after a bulk import temporarily drops them (see bulk_insert_measurements).
+
+    The drop-and-create runs in one transaction, so another connection never sees the triggers missing (and
+    a concurrent install cannot fail with "trigger already exists")."""
+    try:
+        conn.executescript(f"BEGIN IMMEDIATE;\n{aggregation.generate_trigger_sql()}\nCOMMIT;")
+    except BaseException:
+        conn.rollback()
+        raise
 
 
 def drop_triggers(conn: sqlite3.Connection) -> None:

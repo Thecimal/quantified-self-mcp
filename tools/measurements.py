@@ -36,7 +36,7 @@ from logic import (
     connect_writable,
     daily_metrics_wide,
     db_error_types,
-    ensure_schema,
+    ensure_write_ready,
     insert_measurement,
     parse_date,
     query_measurements,
@@ -238,7 +238,7 @@ def register_measurement_tools(
         try:
             conn = connect_writable(db_path)
             try:
-                ensure_schema(conn)
+                ensure_write_ready(conn)
                 new_id = insert_measurement(conn, timestamp, metric, value, unit, source, source_type)
                 conn.row_factory = row_class()
                 row = conn.execute("SELECT * FROM measurements WHERE id = ?", (new_id,)).fetchone()
@@ -326,17 +326,12 @@ def register_measurement_tools(
         except ValueError as exc:
             raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
         try:
-            conn = connect_writable(db_path)
-            try:
-                ensure_schema(conn)
+            with readonly_connection(db_path) as conn:
                 if metric is not None:
                     _require_known_metric(conn, metric)
-                conn.row_factory = row_class()
                 rows = query_measurements(
                     conn, metric=metric, start=start_date, end=end_date, source=source, limit=limit
                 )
-            finally:
-                conn.close()
         except db_error_types() as exc:
             logger.error("Database error reading from %s: %s", db_path, exc)
             raise _tool_error(ERR_DATABASE_ERROR, "Could not read the health database. Try again in a moment.") from exc
@@ -466,13 +461,9 @@ def register_measurement_tools(
             raise _tool_error(ERR_INVALID_DATE, str(exc)) from exc
 
         try:
-            conn = connect_writable(db_path)
-            try:
-                ensure_schema(conn)
+            with readonly_connection(db_path) as conn:
                 _require_known_metric(conn, metric)
                 result = _get_metric_provenance(conn, metric, day.isoformat())
-            finally:
-                conn.close()
         except db_error_types() as exc:
             logger.error("Database error reading from %s: %s", db_path, exc)
             raise _tool_error(ERR_DATABASE_ERROR, "Could not read the health database. Try again in a moment.") from exc

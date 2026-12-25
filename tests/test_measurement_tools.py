@@ -32,6 +32,7 @@ def _fresh_server(tmp_path, monkeypatch, private_fields=""):
         sys.modules.pop(name, None)
     import server
 
+    server._ensure_db(server.HEALTH_DB_PATH)  # what the server lifespan does at start-up
     return server
 
 
@@ -218,14 +219,10 @@ def test_read_measurements_limit_keeps_the_most_recent_rows(seeded):
     assert result.count == 2
 
 
-def test_read_measurements_read_failure_reports_database_error(srv, monkeypatch):
-    import tools.measurements as tm
-
-    def _broken(*a, **k):
-        raise sqlite3.OperationalError("disk I/O error")
-
-    _, read_measurements, *_rest, log = _tools_with(srv)
-    monkeypatch.setattr(tm, "connect_writable", _broken)
+def test_read_measurements_read_failure_reports_database_error(srv):
+    _, read_measurements, *_rest, log = _tools_with(
+        srv, readonly_connection=lambda p: _failing_readonly("disk I/O error")
+    )
     with pytest.raises(ToolError, match=r"\[database_error\]"):
         read_measurements()
     assert log.errors
@@ -296,14 +293,8 @@ def test_provenance_no_data_returns_empty_sources(srv):
     assert result.conflict is False
 
 
-def test_provenance_read_failure_reports_database_error(srv, monkeypatch):
-    import tools.measurements as tm
-
-    def _broken(*a, **k):
-        raise sqlite3.OperationalError("disk I/O error")
-
-    *_, get_metric_provenance, log = _tools_with(srv)
-    monkeypatch.setattr(tm, "connect_writable", _broken)
+def test_provenance_read_failure_reports_database_error(srv):
+    *_, get_metric_provenance, log = _tools_with(srv, readonly_connection=lambda p: _failing_readonly("disk I/O error"))
     with pytest.raises(ToolError, match=r"\[database_error\]"):
         get_metric_provenance(metric="steps", date="2026-01-10")
     assert log.errors
