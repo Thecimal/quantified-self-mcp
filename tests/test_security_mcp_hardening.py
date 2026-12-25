@@ -23,6 +23,7 @@ def srv(tmp_path, monkeypatch):
         sys.modules.pop(name, None)
     import server
 
+    server._ensure_db(server.HEALTH_DB_PATH)  # what the server lifespan does at start-up
     return server
 
 
@@ -136,8 +137,8 @@ def test_find_metric_correlation_rejects_an_absurd_lag(srv, lag):
 
 
 async def test_day_resource_does_not_return_raw_database_error_text(srv, tmp_path):
-    (tmp_path / "health.db").write_bytes(b"NOT A DATABASE " * 500)
     async with Client(srv.mcp) as client:
+        (tmp_path / "health.db").write_bytes(b"NOT A DATABASE " * 500)  # damaged after start-up
         with pytest.raises(Exception) as exc:
             await client.read_resource("health://day/2026-01-01")
     assert "not a database" not in str(exc.value).lower()

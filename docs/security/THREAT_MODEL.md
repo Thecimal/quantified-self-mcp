@@ -86,7 +86,7 @@ Status words: **mitigated**, **partly mitigated**, **not mitigated**.
 | Spoofing | Any HTTP client acts as the owner's AI client | Loopback default bind and a warning for non-loopback (`server.main`); exact-match `Host`/`Origin` allowlist, 403 otherwise (`server.HttpHostOriginGuard`, SEC-026) | partly mitigated | No authentication (SEC-019): any non-browser client that can reach the port is accepted; sessions are not bound to a caller |
 | Spoofing | Imported data claims to be from a trusted source (`daily-log`, a device name) | Provenance and priority rules | partly mitigated | Free-text source names are not authenticated (SEC-037) |
 | Tampering | A client or injected model writes, overwrites or clears data | Bounds on values, allowlisted fields, annotations (`destructive_hint`) | partly mitigated | No permission boundary (SEC-028); private metrics are writable and clearable (SEC-031); `clear_metric` deletes every source's rows; annotations are advisory only |
-| Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003) | partly mitigated | The projection can still fall behind after a hard kill between commit and repair (SEC-002); trigger DDL runs on every call (SEC-029) |
+| Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003) | partly mitigated | The projection can still fall behind after a hard kill between commit and repair (SEC-002) |
 | Tampering | Planted symlink makes export overwrite a file | `O_NOFOLLOW` and symlink checks (fixed in the working tree: SEC-020) | mitigated in the working tree | Not released yet; Windows has no `O_NOFOLLOW` (the pre-check still refuses symlinks) |
 | Repudiation | Nobody can show what a client read or changed | Optional content-free call telemetry (`telemetry.py`) | not mitigated | No record of what data was returned or written (SEC-024) |
 | Information disclosure | Private values returned to a client | Redaction in every read path; analytics refuse private metrics (`tests/test_privacy_boundary.py`) | mitigated for values | Metadata leaks: SEC-006, SEC-015, SEC-016, SEC-032; a misspelt `HEALTH_PRIVATE_FIELDS` disables it (SEC-007) |
@@ -94,7 +94,7 @@ Status words: **mitigated**, **partly mitigated**, **not mitigated**.
 | Information disclosure | Health data sent to a cloud model | Tool docstrings and README say so | documented only | The server cannot tell whether the model is local or cloud |
 | Information disclosure | Error text reveals paths or values | `mask_error_details=True`; sanitised import errors (fixed in the working tree: SEC-021, SEC-038) | mostly mitigated | `export_health_data_csv` returns an absolute path (SEC-039); stderr logs contain the database path |
 | Denial of service | Oversized or hostile import files | Archive member and ratio limits (fixed in the working tree: SEC-009); expat entity protections | partly mitigated | Apple Health XML is streamed and bounded only by the ratio check (SEC-017); no overall file size limit |
-| Denial of service | A client floods tools or stores huge text | Text and numeric bounds on write tools (fixed in the working tree: SEC-034/036), row limits on reads | partly mitigated | No rate limit or row cap; unlimited export files; parallel calls fail intermittently because every call runs trigger DDL (SEC-030) |
+| Denial of service | A client floods tools or stores huge text | Text and numeric bounds on write tools (fixed in the working tree: SEC-034/036), row limits on reads | partly mitigated | No rate limit or row cap; unlimited export files |
 | Elevation of privilege | Prompt injection through imported or stored text makes the model call write or export tools | Free text is length-limited and control characters rejected on write; imports cap text at 256 characters | not mitigated for imports | Strings from imported files and workout fields reach the model unmarked (SEC-010, SEC-033); no confirmation step |
 | Elevation of privilege | Malicious dependency or release runs code as the owner | Dependabot, CodeQL, trusted publishing, cosign-verified publisher binary | partly mitigated | Unpinned actions, no lock file, build and publish in one job (supply-chain findings) |
 
@@ -235,7 +235,7 @@ the controls above hold:
 
 Ordered by value. Each maps to an audit finding.
 
-1. Make the "read-only" tools actually read-only: run schema setup once at start-up and open a read-only connection for reads (SEC-029, SEC-030, SEC-002).
+1. Done (SEC-029, SEC-030): schema setup runs once at start-up and reads use read-only connections. Still open from this item: repair the projection after an interrupted import (SEC-002).
 2. HTTP: add a bearer token, require `--transport http` explicitly instead of inferring it from `PORT` (SEC-019, SEC-027). `Host`/`Origin` validation (SEC-026) is implemented; see S3.
 3. A read-only mode and per-tool allowlist, and a confirmation flow for destructive tools (SEC-028).
 4. Mark all stored free text as untrusted in tool output and drop the activity type from `narrative_facts` or quote it (SEC-010, SEC-033).
@@ -243,3 +243,28 @@ Ordered by value. Each maps to an audit finding.
 6. Hide row ids or filter before numbering so gaps do not reveal hidden rows (SEC-032).
 7. Supply chain: pin actions to commit SHAs, split build and publish jobs, add a protected `release` environment and tag ruleset, add `pip-audit` and dependency review to CI, produce an SBOM and build provenance.
 8. Foreign keys and uniqueness in the schema, a start-up integrity check and a projection `verify` (SEC-022, SEC-002).
+
+## Read and write database access
+
+Resolved, with regression tests in `tests/test_readonly_access.py`:
+
+- SEC-029 (schema and trigger setup on every call). `ensure_schema` runs in the server lifespan. Tools that only
+  read use `logic.readonly_connection` (`mode=ro` and `query_only`, no writable fallback).
+- SEC-030 (parallel calls failing). Reads run no DDL, initialization holds a per-database lock
+  (`<database>.init-lock`), and trigger replacement is one transaction.
+
+Not resolved: SEC-002. A hard kill during an import can leave the projection behind the measurements. A later
+write reinstalls missing triggers but does not rebuild rows. SEC-028 (no per-tool permission) is also unchanged:
+write tools remain available to any connected client.
+
+### Operating notes
+
+| Tools | Database access |
+| --- | --- |
+| `read_health_data`, `read_measurements`, `aggregate_measurements`, `get_metric_provenance`, `read_workout_sessions`, `get_data_status`, `get_import_status`, the analytics tools and `health://day/{date}` | read-only |
+| `export_health_data_csv` | read-only; writes (and may overwrite) a CSV file |
+| `log_measurement`, `log_workout_session` | write (adds rows) |
+| `log_daily_metric`, `clear_metric` | write, destructive |
+
+Restart the server after restoring or deleting the database: reads do not migrate or recreate it. A database the
+server cannot initialize (damaged, or a wrong passphrase) now stops start-up.

@@ -54,8 +54,8 @@ import os
 import re
 import sqlite3
 import sys
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from datetime import date as date_type
 from datetime import timedelta
 from pathlib import Path
@@ -109,7 +109,6 @@ from logic import (
     projected_source_summary,
     query_workout_sessions,
     resolve_range,
-    row_class,
     statistic_compatibility,
 )
 from logic import (
@@ -258,7 +257,20 @@ TOOL_ROUTING_INSTRUCTIONS = (
     "- which imports ran, and whether the last one failed -> get_import_status\n"
 )
 
-mcp = FastMCP("Quantified Self", instructions=TOOL_ROUTING_INSTRUCTIONS, mask_error_details=True)
+
+@asynccontextmanager
+async def _lifespan(_server: FastMCP) -> AsyncIterator[None]:
+    """Create or migrate the database before any request is accepted. A failure propagates, so the server does
+    not start on a database it could not initialize."""
+    try:
+        _ensure_db(HEALTH_DB_PATH)
+    except Exception:
+        logger.exception("Could not initialize the database at %s; the server will not start.", HEALTH_DB_PATH)
+        raise
+    yield
+
+
+mcp = FastMCP("Quantified Self", instructions=TOOL_ROUTING_INSTRUCTIONS, mask_error_details=True, lifespan=_lifespan)
 
 # One central, privacy-safe record of every tool call (name, success, duration, error category; never arguments,
 # results or messages). In memory only unless QS_TOOL_TELEMETRY_PATH is set. See telemetry.py.
@@ -470,7 +482,8 @@ app = mcp.http_app(middleware=[Middleware(HttpHostOriginGuard)], host_origin_pro
 
 
 def _ensure_db(db_path: Path) -> None:
-    """Create the database if it doesn't exist yet, and migrate it to the
+    """Run once at start-up (see _lifespan), never from a tool: create the
+    database if it doesn't exist yet, and migrate it to the
     current schema either way (adds any columns introduced since the file
     was first created — see logic.ensure_schema).
 
@@ -494,14 +507,8 @@ def _ensure_db(db_path: Path) -> None:
 
 @contextmanager
 def _readonly_connection(db_path: Path) -> Iterator[sqlite3.Connection]:
-    """Ensure db_path exists (creating an empty, migrated database if this
-    is a first run — see _ensure_db), then open it read-only. The actual
-    read-only-opening logic (including optional SQLCipher decryption) now
-    lives in logic.readonly_connection, since none of it is MCP-specific;
-    this wrapper just adds the create-on-first-run behavior server.py
-    itself needs.
-    """
-    _ensure_db(db_path)
+    """logic.readonly_connection, under the name this module's readers use. It never creates, migrates or
+    repairs the database; start-up does that (see _lifespan)."""
     with _logic_readonly_connection(db_path) as conn:
         yield conn
 
@@ -552,9 +559,8 @@ def _fetch_metrics_series(
     values in the window are not all one statistic (see _read_metrics_series).
 
     _fetch_metric_series is this for a single metric. A tool that needs many
-    series (get_recent_changes reads every metric) should call this once:
-    _ensure_db re-runs the schema/trigger bootstrap on every connection, and
-    that, not the query, was most of such a tool's time.
+    series (get_recent_changes reads every metric) should call this once, so
+    it opens one connection and runs one query.
 
     Every Layer-2/Layer-3 tool below goes through this, so each gets the
     same two guardrails read_health_data already applies: an unrecognized
@@ -797,10 +803,8 @@ def _migrated_claim_fields_comparative(assessment: Assessment, evidence_a: Evide
 #     (a replaced value or file counts, not only a deleted row).
 #   - idempotent_hint: True if repeating the same call leaves the same state.
 #   - open_world_hint: always False; everything is local SQLite + local disk.
-# Read-only tools may still trigger _ensure_db / ensure_schema first (creating
-# an empty database on first run, applying pending migrations, reinstalling
-# triggers). That is idempotent schema housekeeping that never changes
-# recorded health data, so it does not make a read tool non-read-only.
+# Tools that only read the database use _readonly_connection, which cannot
+# write. Creating and migrating it happens at start-up (_lifespan).
 
 
 read_health_data, export_health_data_csv, log_daily_metric, clear_metric = register_health_tools(
@@ -1698,13 +1702,8 @@ def explain_metric_change(metric: str, date: str) -> ExplainMetricChangeResult:
     sessions: list[WorkoutSessionRow] = []
     if metric == "workout_minutes":
         try:
-            conn = connect_writable(HEALTH_DB_PATH)
-            try:
-                ensure_schema(conn)
-                conn.row_factory = row_class()
+            with _readonly_connection(HEALTH_DB_PATH) as conn:
                 session_rows = query_workout_sessions(conn, start=date, end=date)
-            finally:
-                conn.close()
         except db_error_types() as exc:
             logger.error("Database error reading from %s: %s", HEALTH_DB_PATH, exc)
         else:

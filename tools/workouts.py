@@ -7,10 +7,8 @@ verbatim. Each tool body is unchanged; only the one server.py
 global/helper each referenced is now a closure-bound parameter of
 register_workout_tools instead of a module-level name: HEALTH_DB_PATH
 -> db_path. logger is passed through under its original name.
-read_workout_sessions uses connect_writable, not a readonly_connection
-helper, despite its read_only_hint=True annotation — pre-existing
-behavior, unchanged by this move. See server.py for the call that
-wires these back in.
+read_workout_sessions reads through readonly_connection. See server.py
+for the call that wires these back in.
 """
 
 from mcp.types import ToolAnnotations
@@ -34,10 +32,11 @@ from logic import (
     WORKOUT_INTENSITIES,
     connect_writable,
     db_error_types,
-    ensure_schema,
+    ensure_write_ready,
     insert_workout_session,
     parse_date,
     query_workout_sessions,
+    readonly_connection,
     row_class,
     validate_metrics,
     validate_read_window,
@@ -172,7 +171,7 @@ def register_workout_tools(
         try:
             conn = connect_writable(db_path)
             try:
-                ensure_schema(conn)
+                ensure_write_ready(conn)
                 new_id = insert_workout_session(
                     conn,
                     date=date,
@@ -241,15 +240,10 @@ def register_workout_tools(
         except ValueError as exc:
             raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
         try:
-            conn = connect_writable(db_path)
-            try:
-                ensure_schema(conn)
-                conn.row_factory = row_class()
+            with readonly_connection(db_path) as conn:
                 rows = query_workout_sessions(
                     conn, start=start_date, end=end_date, activity_type=activity_type, limit=limit
                 )
-            finally:
-                conn.close()
         except db_error_types() as exc:
             logger.error("Database error reading from %s: %s", db_path, exc)
             raise _tool_error(ERR_DATABASE_ERROR, "Could not read the health database. Try again in a moment.") from exc

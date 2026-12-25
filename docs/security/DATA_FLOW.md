@@ -83,8 +83,8 @@ mean "local inference".
 - **Remaining risk:** plaintext by default (SEC-014); private fields are stored
   unredacted; no foreign keys (`PRAGMA foreign_keys` is 0) and no uniqueness
   constraint on `measurements` (SEC-022); the projection can lag after a hard
-  kill (SEC-002); schema setup (including dropping and recreating triggers) runs
-  on every tool call (SEC-029); existing databases and WAL files keep whatever
+  kill (SEC-002);
+  existing databases and WAL files keep whatever
   mode they already have; the CSV export and `*.pre-restore-*` copies are
   plaintext even with SQLCipher.
 
@@ -167,7 +167,8 @@ mean "local inference".
   browser-driven DNS rebinding, not a non-browser client that can reach the port,
   and sessions are not bound to a caller (SEC-019); no per-tool
   permission or confirmation; annotations such as `read_only_hint` are advisory
-  and the "read-only" tools do write schema DDL (SEC-028, SEC-029).
+  although tools that only read the database open it
+  read-only (SEC-028).
 
 ## Boundary 8: AI client → model and provider
 
