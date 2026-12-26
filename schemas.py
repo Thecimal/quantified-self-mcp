@@ -155,6 +155,7 @@ class MeasurementRow(BaseModel):
     unit: str | None = None
     source: str | None = None
     source_type: str | None = None
+    device_model: str | None = None  # as stated by the source export; null means unknown
     created_at: str
 
 

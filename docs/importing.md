@@ -80,6 +80,35 @@ stored as `unknown` rather than assumed to be RMSSD. Only a field named `rmssd` 
 `unknown`. Re-run the import for each source with this release to record the algorithm its fields state; the
 unknown rows are replaced, not duplicated.
 
+## Device model provenance
+
+Each measurement has three separate fields that answer different questions:
+
+| Field | Meaning |
+| :--- | :--- |
+| `source` | The device or app *name* the provider gives (it can be user-chosen), or the importer's name when none is given |
+| `importer` | The import path that read the file |
+| `device_model` | The device model the export itself states, or `NULL` (unknown) |
+
+`device_model` is never derived from `source`, `importer` or any other name. It is read from:
+
+| Importer | Field | Notes |
+| :--- | :--- | :--- |
+| Apple Health | `device` attribute: `hardware` (e.g. `Watch6,2`), else a specific `model` | A bare family such as `Watch` or `iPhone` stays unknown |
+| Health Connect | `metadata.device.model` | Stored only for steps, sleep, workout minutes and HRV, and only when every record behind a day total states the same model |
+| Garmin | activity `deviceName` | Activity `heart_rate` and `workout_minutes` only; checked against fixtures, not a real export |
+
+All other importers, CSV and manual logs leave it unknown. Rows stored before this field existed stay `NULL`;
+re-running an import of an export that states a model fills it in (reported as updated rows).
+
+Different devices may not be interchangeable: sensors, sampling and vendor processing differ, so a change of device
+can look like a change in you. When known models differ inside a window or between compared windows,
+`data_health` reports `MIXED_SOURCES` with `device_model_changed_within_window` or
+`device_model_changed_between_windows`, and the claim is capped. This is disclosure only: values are not corrected,
+and baselines are not split by device. A missing model is not evidence of the same device or a different one.
+Validation of a device across a population does not establish how accurate it is for one person, and nothing here
+claims any device is accurate. See [Issue #99](https://github.com/Thecimal/quantified-self-mcp/issues/99).
+
 ## Supported Import Formats
 
 ### 1. CSV (`--source csv`)

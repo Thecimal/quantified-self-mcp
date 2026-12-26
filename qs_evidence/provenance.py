@@ -4,6 +4,10 @@ Input is the source summary the daily_metrics projection already records for a w
 logic.projected_source_summary): which sources supplied the resolved values, and on how many days several
 sources disagreed and none was ranked in source_priority, so the winner was an arbitrary tie-break.
 
+Where the export stated device models, the summary names them too. Two known models inside one window, or
+different known models between two windows of one metric, is reported even when the source name is unchanged.
+An unknown model is never taken to match or to differ from a known one; it is only disclosed in the details.
+
 A window built from a source that changed mid-way, or from arbitrary tie-breaks, is a degraded series, not an
 unusable one: it caps the claim (WEAK) and names why. An unreadable summary is NOT_ASSESSED, never adequate, so
 a missing provenance read can only lower a decision. Nothing here reads confidence, n_eff or Jev output.
@@ -19,6 +23,8 @@ from .models import Dimension, DimensionResult, Status
 UNRANKED_CONFLICT = "unranked_source_conflict_in_window"
 SOURCE_CHANGED_WITHIN = "source_changed_within_window"
 SOURCE_CHANGED_BETWEEN = "source_changed_between_windows"
+DEVICE_CHANGED_WITHIN = "device_model_changed_within_window"
+DEVICE_CHANGED_BETWEEN = "device_model_changed_between_windows"
 UNAVAILABLE = "provenance_unavailable"
 
 
@@ -26,10 +32,17 @@ UNAVAILABLE = "provenance_unavailable"
 class SourceSummary:
     sources: tuple[str, ...]
     unranked_conflict_days: int
+    device_models: tuple[str, ...] = ()
+    unknown_device_days: int = 0
 
     @classmethod
     def from_mapping(cls, summary: dict) -> SourceSummary:
-        return cls(tuple(sorted(summary["sources"])), int(summary["unranked_conflict_days"]))
+        return cls(
+            tuple(sorted(summary["sources"])),
+            int(summary["unranked_conflict_days"]),
+            tuple(sorted(summary.get("device_models", ()))),
+            int(summary.get("unknown_device_days", 0)),
+        )
 
 
 def _unavailable() -> DimensionResult:
@@ -42,6 +55,8 @@ def _reasons(s: SourceSummary) -> list[str]:
         reasons.append(UNRANKED_CONFLICT)
     if len(s.sources) > 1:
         reasons.append(SOURCE_CHANGED_WITHIN)
+    if len(s.device_models) > 1:
+        reasons.append(DEVICE_CHANGED_WITHIN)
     return reasons
 
 
@@ -69,10 +84,16 @@ def evaluate_provenance(windows: dict[str, SourceSummary | None], *, same_metric
             "sources": list(summary.sources),
             "unranked_conflict_days": summary.unranked_conflict_days,
         }
+        if summary.device_models:
+            details["windows"][name]["device_models"] = list(summary.device_models)
+            details["windows"][name]["unknown_device_days"] = summary.unknown_device_days
     if same_metric:
         known = [s.sources for s in windows.values() if s is not None and s.sources]
         if len(set(known)) > 1:
             reasons.append(SOURCE_CHANGED_BETWEEN)
+        models = [s.device_models for s in windows.values() if s is not None and s.device_models]
+        if len(set(models)) > 1:
+            reasons.append(DEVICE_CHANGED_BETWEEN)
     if reasons:
         return DimensionResult(
             dimension=Dimension.PROVENANCE, status=Status.WEAK, reason_codes=reasons, details=details

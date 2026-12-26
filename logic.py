@@ -376,6 +376,13 @@ def _migrate_v12_create_sync_state_table(conn: sqlite3.Connection) -> None:
     db_invariant.bootstrap(conn)
 
 
+def _migrate_v13_add_device_model(conn: sqlite3.Connection) -> None:
+    """Add measurements.device_model (db_invariant.bootstrap adds it). Existing rows stay NULL: the table never
+    recorded a device model, and a source or importer name is not evidence of one. Re-importing an export that
+    states a model fills it in. The projection does not read the column, so nothing is rebuilt."""
+    db_invariant.bootstrap(conn)
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
     (1, "create daily_metrics table", _migrate_v1_create_table),
     (2, "add weight_kg, workout_minutes, mood, water_ml columns", _migrate_v2_add_weight_workout_mood_water),
@@ -405,6 +412,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[sqlite3.Connection], None]]] = [
         _migrate_v11_hrv_algorithm_provenance,
     ),
     (12, "create sync_state table for live sync connectors", _migrate_v12_create_sync_state_table),
+    (13, "add device_model to measurements; existing rows stay NULL", _migrate_v13_add_device_model),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]
@@ -1061,15 +1069,16 @@ def _import_measurements_locked(
             "imported_at": row.get("imported_at", imported_at),
             "hrv_algorithm": db_invariant.normalize_hrv_algorithm(row["metric"], row.get("hrv_algorithm")),
             "source_field": row.get("source_field"),
+            "device_model": row.get("device_model"),
         }
         for row in rows
     ]
     db_invariant.assert_metrics_supported(conn, tagged)
 
     def fingerprint(
-        timestamp: Any, value: Any, unit: Any, source: Any, source_type: Any, algorithm: Any, field: Any
+        timestamp: Any, value: Any, unit: Any, source: Any, source_type: Any, algorithm: Any, field: Any, model: Any
     ) -> tuple:
-        return (timestamp, None if value is None else float(value), unit, source, source_type, algorithm, field)
+        return (timestamp, None if value is None else float(value), unit, source, source_type, algorithm, field, model)
 
     incoming: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for row in tagged:
@@ -1077,7 +1086,7 @@ def _import_measurements_locked(
     stored: dict[tuple[str, str], list[tuple]] = {}
     for metric, day, *rest in conn.execute(
         "SELECT metric, substr(timestamp, 1, 10), timestamp, value, unit, source, source_type, hrv_algorithm, "
-        "source_field FROM measurements WHERE importer = ?",
+        "source_field, device_model FROM measurements WHERE importer = ?",
         (importer,),
     ):
         stored.setdefault((metric, day), []).append(fingerprint(*rest))
@@ -1096,6 +1105,7 @@ def _import_measurements_locked(
                 r.get("source_type"),
                 r["hrv_algorithm"],
                 r["source_field"],
+                r["device_model"],
             )
             for r in key_rows
         ]
@@ -1366,6 +1376,7 @@ def insert_measurement(
     imported_at: str | None = None,
     hrv_algorithm: str | None = None,
     source_field: str | None = None,
+    device_model: str | None = None,
 ) -> int:
     """Insert one raw measurement row and return its id.
 
@@ -1389,12 +1400,13 @@ def insert_measurement(
         raise InvalidTimestampError(f"timestamp {timestamp!r} is not a valid ISO 8601 date or datetime")
     cursor = conn.execute(
         "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at, "
-        "hrv_algorithm, source_field) "
+        "hrv_algorithm, source_field, device_model) "
         "VALUES (:timestamp, :metric, :value, :unit, :source, :source_type, :importer, :imported_at, "
-        ":hrv_algorithm, :source_field)",
+        ":hrv_algorithm, :source_field, :device_model)",
         {
             "hrv_algorithm": algorithm,
             "source_field": source_field,
+            "device_model": device_model,
             "timestamp": timestamp,
             "metric": metric,
             "value": value,
@@ -1461,7 +1473,7 @@ def query_measurements(
     cursor.row_factory = row_class()
     rows = cursor.execute(
         f"SELECT id, timestamp, metric, value, unit, source, source_type, importer, imported_at, created_at, "
-        f"hrv_algorithm, source_field FROM measurements {where} ORDER BY timestamp DESC LIMIT :limit",
+        f"hrv_algorithm, source_field, device_model FROM measurements {where} ORDER BY timestamp DESC LIMIT :limit",
         params,
     ).fetchall()
     return [dict(row) for row in rows]
@@ -1876,13 +1888,32 @@ def projected_source_summary(conn: sqlite3.Connection, metric: str, start: date,
     projection itself: `sources` is the sorted distinct resolved_source (None shown as "(unattributed)"),
     and `unranked_conflict_days` counts days where several sources had data and none was ranked in
     source_priority, so the winner was an arbitrary tie-break ('fallback'). A day settled by an explicit
-    source_priority entry is a documented rule and is not counted. Read-only."""
+    source_priority entry is a documented rule and is not counted.
+
+    When any observation behind those values states a device model, the summary also has `device_models` (the
+    sorted distinct known models) and `unknown_device_days` (days resting at least partly on an observation
+    with no stated model). Only the resolved source's observations are read. Read-only."""
     rows = conn.execute(
         "SELECT resolved_source, resolution FROM daily_metrics WHERE metric = ? AND date >= ? AND date <= ?",
         (metric, start.isoformat(), end.isoformat()),
     ).fetchall()
     sources = sorted({row[0] if row[0] is not None else "(unattributed)" for row in rows})
-    return {"sources": sources, "unranked_conflict_days": sum(1 for row in rows if row[1] == "fallback")}
+    summary: dict[str, Any] = {
+        "sources": sources,
+        "unranked_conflict_days": sum(1 for row in rows if row[1] == "fallback"),
+    }
+    # CROSS JOIN keeps daily_metrics as the outer loop, so each day is one index seek into measurements.
+    device_rows = conn.execute(
+        "SELECT DISTINCT d.date, m.device_model FROM daily_metrics d CROSS JOIN measurements m "
+        "ON m.metric = d.metric AND date(m.timestamp) = d.date AND m.source IS d.resolved_source "
+        "WHERE d.metric = ? AND d.date >= ? AND d.date <= ?",
+        (metric, start.isoformat(), end.isoformat()),
+    ).fetchall()
+    models = sorted({model for _day, model in device_rows if model is not None})
+    if models:
+        summary["device_models"] = models
+        summary["unknown_device_days"] = len({day for day, model in device_rows if model is None})
+    return summary
 
 
 # Sanity bounds for each metric: (min, max, human label used in error messages).

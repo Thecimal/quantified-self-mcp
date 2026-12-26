@@ -126,7 +126,7 @@ def test_sync_state_table_has_the_specified_shape(conn):
     assert columns["provider"][3] == 1 and columns["stream"][3] == 1  # NOT NULL
     assert columns["status"][3] == 1 and columns["status"][4] == "'idle'"
     assert [row[1] for row in sorted(info, key=lambda r: r[5]) if row[5]] == ["provider", "stream"]
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 12
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 13
 
 
 def test_sync_state_migration_is_idempotent_and_keeps_rows(conn):

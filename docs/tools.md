@@ -92,6 +92,13 @@ not one statistic, and computes nothing; on success the result's `hrv_algorithm`
 
 ---
 
+## Device model provenance
+
+Measurement rows (`read_measurements`, `log_measurement`) include `device_model` (`null` when unknown). Analytics
+disclose a change between known models with the reason codes `device_model_changed_within_window` and
+`device_model_changed_between_windows`; claim details list `device_models` and `unknown_device_days` for windows
+with at least one known model. See [Importing](importing.md#device-model-provenance).
+
 ## Evidence Thresholds & Claim Tiers
 
 Analytics tools classify each conclusion into one of four tiers (`insufficient`, `suggestive`, `detectable_not_meaningful`, `supported`) using the conservative heuristic rules in [`qs_evidence/registry.yaml`](../qs_evidence/registry.yaml) and the evaluators in [`qs_evidence/`](../qs_evidence/):

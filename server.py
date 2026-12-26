@@ -684,7 +684,8 @@ def _data_health(
     `metric` (one name for every window, or one per window) turns on the source check: a window whose
     projected source changes inside it, whose winner was an unranked tie-break, or (for one metric over
     several windows) whose source differs from another window's, is reported as MIXED_SOURCES rather
-    than presented as one anonymous series.
+    than presented as one anonymous series. So is a change between known device models, inside a window or
+    between windows, even under one source name.
 
     `metric` also decides when a window counts as stale: an episodic metric (weight, workouts) is not
     expected daily, so it is judged against EPISODIC_STALE_AFTER_DAYS, the same policy source_coverage
@@ -714,9 +715,15 @@ def _data_health(
             found.append("unranked_source_conflict_in_window")
         if len(summary["sources"]) > 1:
             found.append("source_changed_within_window")
+        if len(summary.get("device_models", ())) > 1:
+            found.append("device_model_changed_within_window")
     if isinstance(metric, str) and len({tuple(s["sources"]) for s in summaries if s["sources"]}) > 1:
         for found in issues:
             found.append("source_changed_between_windows")
+    known_models = {tuple(s["device_models"]) for s in summaries if s.get("device_models")}
+    if isinstance(metric, str) and len(known_models) > 1:
+        for found in issues:
+            found.append("device_model_changed_between_windows")
     return DataHealth(
         **merge_data_health(
             [

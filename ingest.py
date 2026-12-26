@@ -20,6 +20,8 @@ A CanonicalRecord carries:
   source_type       free-form provenance such as "wearable", optional
   source_record_id  the provider's own id for the record, or a deterministic one the adapter derives; lets the
                     pipeline recognise the same record twice
+  device_model      the device model the export itself states for this record, None when it states none. Never
+                    inferred from source, importer or a user-chosen device name
   timezone          the record's original UTC offset ("+01:00") or IANA name ("Europe/Berlin"), shape-checked
                     only so validation does not depend on the platform's tz database
   quality           provider-reported confidence normalised to 0..1, None when the provider gives none
@@ -78,10 +80,11 @@ _FIELDS = (
     "quality",
     "hrv_algorithm",
     "source_field",
+    "device_model",
 )
 # Contract fields left out of to_row() when unset, so a record that has nothing to say about them yields the
 # same row as before they existed.
-_OPTIONAL_ROW_FIELDS = ("hrv_algorithm", "source_field")
+_OPTIONAL_ROW_FIELDS = ("hrv_algorithm", "source_field", "device_model")
 _REQUIRED = ("metric", "timestamp", "value")
 
 
@@ -103,10 +106,11 @@ class CanonicalRecord:
     quality: float | None = None
     hrv_algorithm: str | None = None
     source_field: str | None = None
+    device_model: str | None = None
 
     def to_row(self) -> dict[str, Any]:
         """The measurement-row dict the import path takes: every contract field, None where absent, except
-        hrv_algorithm and source_field, which appear only when set (always, for hrv_ms)."""
+        hrv_algorithm, source_field and device_model, which appear only when set (always, for hrv_ms)."""
         row = asdict(self)
         for key in _OPTIONAL_ROW_FIELDS:
             if row[key] is None:
@@ -233,6 +237,7 @@ def normalize_record(raw: Mapping[str, Any]) -> CanonicalRecord:
         quality=_quality(raw),
         hrv_algorithm=_hrv_algorithm(metric, raw),
         source_field=_text(raw, "source_field"),
+        device_model=_text(raw, "device_model"),
     )
 
 

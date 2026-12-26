@@ -1,5 +1,10 @@
 # Known limitations
 
+- **Device identity is partial ([Issue #99](https://github.com/Thecimal/quantified-self-mcp/issues/99)).** Only some
+  importers record `device_model`. Analytics disclose a change between known models but do not split baselines by
+  device or correct values, and cannot detect a change involving unknown models. Two units of the same model look
+  identical. Health Connect heart rate, resting heart rate and weight do not keep it.
+
 - **Not medical advice.** Outputs are descriptive statistics, not diagnoses.
 - **Claim tiers are heuristics.** The `insufficient`, `suggestive`,
   `detectable_not_meaningful` and `supported` thresholds are not clinically

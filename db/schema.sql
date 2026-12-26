@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS measurements (
     -- the provider field the value was read from, where the importer knows it.
     -- Both are also added to an existing table by db/invariant.bootstrap().
     hrv_algorithm TEXT,
-    source_field  TEXT
+    source_field  TEXT,
+    -- The device model the source export states for this observation (e.g. Apple's "Watch6,2"), never
+    -- derived from source, importer or any other name. NULL means unknown. Not the same thing as `source`
+    -- (a device or app *name*) or `importer` (the code path that read the file). Added to an existing table
+    -- by db/invariant.bootstrap(); existing rows stay NULL.
+    device_model  TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_measurements_metric_timestamp
     ON measurements (metric, timestamp);

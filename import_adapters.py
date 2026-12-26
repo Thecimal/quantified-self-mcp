@@ -214,6 +214,48 @@ def _hrv(algorithm: str, field: str) -> dict[str, str]:
     return {"hrv_algorithm": algorithm, "source_field": field}
 
 
+# Text an export writes to say it does not know the device. Stored as NULL, like an absent field.
+_NO_DEVICE_MODEL = frozenset({"", "unknown", "null", "none", "n/a"})
+
+
+def _device_model(value: Any) -> str | None:
+    """A device model exactly as the export states it (trimmed), or None when the field is absent, not text,
+    a placeholder, or too long for the contract. An unusable model never rejects the observation."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if value.lower() in _NO_DEVICE_MODEL or len(value) > MAX_TEXT_LENGTH:
+        return None
+    return value
+
+
+def _same_device_model(models: set[str | None]) -> str | None:
+    """The model of an aggregate built from several records: theirs when every one states the same model, else
+    None. An aggregate spanning two models, or a known and an unknown one, is not attributed to either."""
+    return next(iter(models)) if len(models) == 1 else None
+
+
+# One "key:value" entry of HealthKit's device description, e.g.
+# "<<HKDevice: 0x28>, name:Apple Watch, manufacturer:Apple Inc., model:Watch, hardware:Watch6,2, software:10.1>".
+# A value may itself hold a comma ("Watch6,2"), so it ends only at the next ", key:" or the closing ">".
+_HKDEVICE_ENTRY = re.compile(r"(?:^|, )(model|hardware):(.*?)(?=, [A-Za-z][A-Za-z ]*:|>|$)")
+# Values of HealthKit's `model` entry that name a product family, not a model.
+_APPLE_DEVICE_FAMILIES = frozenset({"watch", "iphone", "ipad", "ipod touch"})
+
+
+def _apple_device_model(description: str | None) -> str | None:
+    """The device model in a Record's `device` attribute: the hardware identifier ("Watch6,2"), else a `model`
+    entry that names more than a product family. The `name` entry is user-chosen and is never read."""
+    if not description:
+        return None
+    entries = {key: value for key, value in _HKDEVICE_ENTRY.findall(description)}
+    hardware = _device_model(entries.get("hardware"))
+    if hardware is not None:
+        return hardware
+    model = _device_model(entries.get("model"))
+    return None if model is None or model.lower() in _APPLE_DEVICE_FAMILIES else model
+
+
 def _canonical_to_raw(record: CanonicalRecord) -> dict[str, Any]:
     """Convert an accepted CanonicalRecord into the raw_measurements dict shape. An HRV record also carries its
     hrv_algorithm and source_field, so they reach the measurements table."""
@@ -227,6 +269,8 @@ def _canonical_to_raw(record: CanonicalRecord) -> dict[str, Any]:
     if record.hrv_algorithm is not None:
         raw["hrv_algorithm"] = record.hrv_algorithm
         raw["source_field"] = record.source_field
+    if record.device_model is not None:
+        raw["device_model"] = record.device_model
     return raw
 
 
@@ -444,6 +488,7 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
     sleep_seconds_by_source: dict[tuple[str, str | None], float] = defaultdict(float)
     sleep_positions: dict[tuple[str, str | None], list[int]] = defaultdict(list)  # (day, source) -> canonical indexes
     canonical_records: list[CanonicalRecord] = []
+    sleep_models: dict[tuple[str, str | None], set[str | None]] = defaultdict(set)  # (day, source) -> models
     id_positions: dict[tuple[str, str | None, str], list[int]] = defaultdict(list)
     seen_ids: dict[tuple[str, str | None, str], tuple[Any, ...]] = {}  # id key -> the record's content, as first seen
     conflicting_ids: set[tuple[str, str | None, str]] = set()
@@ -474,6 +519,7 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                 assert obs.seconds is not None
                 sleep_seconds_by_source[(day, canonical.source)] += obs.seconds
                 sleep_positions[(day, canonical.source)].append(index)
+                sleep_models[(day, canonical.source)].add(canonical.device_model)
                 continue
             if metric == "steps":
                 step_sum[day] += value
@@ -513,6 +559,8 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
             if canonical.hrv_algorithm is not None:
                 stored["hrv_algorithm"] = canonical.hrv_algorithm
                 stored["source_field"] = canonical.source_field
+            if canonical.device_model is not None:
+                stored["device_model"] = canonical.device_model
             raw_measurements.append(stored)
         pending.clear()
 
@@ -568,6 +616,7 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                         "source": source_name,
                         "source_record_id": source_record_id,
                         "timezone": _apple_timezone(when),
+                        "device_model": _apple_device_model(elem.get("device")),
                     }
                     if col == "hrv_ms":
                         # HealthKit names the statistic in the record type itself.
@@ -615,6 +664,7 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                                 "source": source_name,
                                 "source_record_id": source_record_id,
                                 "timezone": _apple_timezone(start_dt),
+                                "device_model": _apple_device_model(elem.get("device")),
                             },
                             what=f"sleep record for {source_name or 'unknown source'} on {start_dt.date().isoformat()}",
                             day=start_dt.date().isoformat(),
@@ -663,6 +713,9 @@ def adapt_apple_health(path: Path) -> AdaptedImport:
                     "source": source_name,
                 }
             )
+            model = _same_device_model(sleep_models[(day, source_name)])
+            if model is not None:
+                raw_measurements[-1]["device_model"] = model
             valid_sleep_by_day[day].append(hours)
         except RowError as exc:
             print(f"Skipping a record in {path}: {exc}", file=sys.stderr)
@@ -794,6 +847,12 @@ def _hc_data_origin(metadata: Any) -> str | None:
     return name.strip() if isinstance(name, str) and name.strip() else None
 
 
+def _hc_device_model(metadata: Any) -> str | None:
+    """metadata.device.model of a Health Connect record, or None when the record states none."""
+    device = metadata.get("device") if isinstance(metadata, dict) else None
+    return _device_model(device.get("model")) if isinstance(device, dict) else None
+
+
 def _read_health_connect_json(path: Path) -> Any:
     if path.suffix.lower() == ".zip":
         try:
@@ -905,6 +964,7 @@ def _hc_observations(index: int, rtype: str, record: dict[str, Any], origin: str
             "source": origin,
             "source_record_id": _hc_source_record_id(rtype, record_id, detail),
             "timezone": _hc_timezone(offset_field, when),
+            "device_model": _hc_device_model(metadata),
             **(hrv or {}),
         }
         return _HcObservation(raw, index, day, when, id_key, seconds)
@@ -1130,12 +1190,16 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
     # (day, algorithm, field for an unknown algorithm else "") -> readings, and the fields that stated them
     hrv_by_statistic: dict[tuple[str, str, str], list[float]] = defaultdict(list)
     hrv_fields: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    # The device models behind each stored total, keyed like summed_by_origin and hrv_by_statistic.
+    summed_models: dict[tuple[str, str, str | None], set[str | None]] = defaultdict(set)
+    hrv_models: dict[tuple[str, str, str], set[str | None]] = defaultdict(set)
 
     for obs, canonical in zip(accepted, batch.records, strict=True):
         day, value = obs.day, canonical.value
         if canonical.metric == "steps":
             step_sum[day] += value
             summed_by_origin[("steps", day, canonical.source)] += value
+            summed_models[("steps", day, canonical.source)].add(canonical.device_model)
         elif canonical.metric == "heart_rate":
             heart_rate_readings[day].append(value)
         elif canonical.metric == "resting_heart_rate":
@@ -1146,6 +1210,7 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
             statistic = (day, algorithm, field if algorithm == "unknown" else "")
             hrv_by_statistic[statistic].append(value)
             hrv_fields[statistic].add(field)
+            hrv_models[statistic].add(canonical.device_model)
         elif canonical.metric == "weight_kg":
             prior = weight_latest.get(day)
             try:
@@ -1157,10 +1222,12 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
         elif canonical.metric == "workout_minutes":
             exercise_minutes[day] += value
             summed_by_origin[("workout_minutes", day, canonical.source)] += value
+            summed_models[("workout_minutes", day, canonical.source)].add(canonical.device_model)
         elif canonical.metric == "sleep_hours":
             assert obs.seconds is not None
             sleep_seconds[day] += obs.seconds
             summed_by_origin[("sleep_hours", day, canonical.source)] += obs.seconds
+            summed_models[("sleep_hours", day, canonical.source)].add(canonical.device_model)
 
     all_days = (
         set(step_sum)
@@ -1231,6 +1298,9 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
                 **_hrv(algorithm, fields),
             }
         )
+        model = _same_device_model(hrv_models[(day, algorithm, unknown_field)])
+        if model is not None:
+            raw_measurements[-1]["device_model"] = model
     for (metric, day, origin), total in sorted(
         summed_by_origin.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or "")
     ):
@@ -1242,6 +1312,9 @@ def adapt_health_connect(path: Path) -> AdaptedImport:
                 "source": origin,
             }
         )
+        model = _same_device_model(summed_models[(metric, day, origin)])
+        if model is not None:
+            raw_measurements[-1]["device_model"] = model
 
     return AdaptedImport(
         rows=rows,
@@ -2694,6 +2767,7 @@ def adapt_garmin(path: Path) -> AdaptedImport:
         tz: str | None = None,
         record_id: str | None = None,
         hrv: dict[str, str] | None = None,
+        device_model: str | None = None,
     ) -> None:
         pending_raws.append(
             {
@@ -2704,6 +2778,7 @@ def adapt_garmin(path: Path) -> AdaptedImport:
                 "source": source,
                 "source_record_id": record_id,
                 "timezone": tz,
+                "device_model": device_model,
                 **(hrv or {}),
             }
         )
@@ -2771,6 +2846,7 @@ def adapt_garmin(path: Path) -> AdaptedImport:
                 # 2. Summarized activities (*summarizedActivities.json)
                 if any(k in rec for k in ("activityId", "summaryId", "activityType")):
                     src = str(rec.get("deviceName") or "").strip() or _GARMIN_SOURCE
+                    model = _device_model(rec.get("deviceName"))
                     offset = rec.get("startTimeOffsetInSeconds")
                     if rec.get("startTimeInSeconds") is not None:
                         ts, tz = _garmin_epoch_to_local(
@@ -2801,12 +2877,32 @@ def adapt_garmin(path: Path) -> AdaptedImport:
                     aid = rec.get("activityId") or rec.get("summaryId")
                     if mins > 0:
                         rid = f"Garmin/activity:{aid}"[:MAX_TEXT_LENGTH] if aid is not None else None
-                        queue_obs(rec_idx, "workout_minutes", ts, mins, "min", source=src, tz=tz, record_id=rid)
+                        queue_obs(
+                            rec_idx,
+                            "workout_minutes",
+                            ts,
+                            mins,
+                            "min",
+                            source=src,
+                            tz=tz,
+                            record_id=rid,
+                            device_model=model,
+                        )
                     avg_hr = rec.get("averageHeartRateInBeatsPerMinute") or rec.get("averageHR") or rec.get("avgHr")
                     if avg_hr is not None:
                         hr_val = int(round(_finite_float(avg_hr, f"{name} avg_hr")))
                         hr_rid = f"Garmin/activity_hr:{aid}"[:MAX_TEXT_LENGTH] if aid is not None else None
-                        queue_obs(rec_idx, "heart_rate", ts, hr_val, "bpm", source=src, tz=tz, record_id=hr_rid)
+                        queue_obs(
+                            rec_idx,
+                            "heart_rate",
+                            ts,
+                            hr_val,
+                            "bpm",
+                            source=src,
+                            tz=tz,
+                            record_id=hr_rid,
+                            device_model=model,
+                        )
                     continue
 
                 # 3. Daily summaries (UDSFile_*.json)

@@ -19,7 +19,7 @@ status is the first match):
                      more than stale_after_days
   MIXED_SOURCES      the number rests on more than one source: the winning source changes
                      inside the window or between the windows compared, or several sources
-                     disagreed on a day with no source_priority to settle it
+                     disagreed on a day with no source_priority to settle it, or known device models differ
   VALID_WITH_GAPS    days inside the window have no observation
   VALID              none of the above
 """

@@ -15,13 +15,13 @@ _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 # Columns the projection SQL and triggers read that a table created by an older release lacks. Added here,
 # guarded, rather than only in a numbered migration, because migrations 7, 8 and 10 rebuild the projection
 # with the current SQL before migration 11 runs.
-_MEASUREMENT_STATISTIC_COLUMNS = {"hrv_algorithm": "TEXT", "source_field": "TEXT"}
+_ADDED_MEASUREMENT_COLUMNS = {"hrv_algorithm": "TEXT", "source_field": "TEXT", "device_model": "TEXT"}
 _DAILY_METRICS_STATISTIC_COLUMNS = {"hrv_algorithm": "TEXT"}
 
 
-def _ensure_statistic_columns(conn: sqlite3.Connection) -> None:
+def _ensure_added_columns(conn: sqlite3.Connection) -> None:
     measurement_columns = {row[1] for row in conn.execute("PRAGMA table_info(measurements)")}
-    for name, declaration in _MEASUREMENT_STATISTIC_COLUMNS.items():
+    for name, declaration in _ADDED_MEASUREMENT_COLUMNS.items():
         if name not in measurement_columns:
             conn.execute(f"ALTER TABLE measurements ADD COLUMN {name} {declaration}")
     daily_columns = {row[1] for row in conn.execute("PRAGMA table_info(daily_metrics)")}
@@ -34,13 +34,13 @@ def _ensure_statistic_columns(conn: sqlite3.Connection) -> None:
 
 
 def bootstrap(conn: sqlite3.Connection) -> None:
-    """Create tables (if needed), add the statistic columns an older table lacks, and (re)install the
+    """Create tables (if needed), add the columns an older table lacks, and (re)install the
     write-path triggers. Safe to call on every app startup — DROP TRIGGER IF EXISTS makes trigger
     installation idempotent. This is the *only* place table/trigger DDL for
     measurements/daily_metrics/aggregation_rules should be issued from, so
     logic.py's ensure_schema calls into this rather than duplicating it."""
     conn.executescript(_SCHEMA_PATH.read_text())
-    _ensure_statistic_columns(conn)
+    _ensure_added_columns(conn)
     install_triggers(conn)
 
 
@@ -156,7 +156,7 @@ def bulk_insert_measurements(
     daily projection once per inserted row.
 
     Each row must have metric/value/timestamp; unit/source/source_type/
-    importer/imported_at/hrv_algorithm/source_field are optional (None if
+    importer/imported_at/hrv_algorithm/source_field/device_model are optional (None if
     omitted; an hrv_ms row with no hrv_algorithm is stored as 'unknown', see
     normalize_hrv_algorithm, which also rejects an invalid one up front, since
     the trigger guard is down during the load). Every metric is
@@ -191,9 +191,9 @@ def bulk_insert_measurements(
                 before_insert(conn)
             conn.executemany(
                 "INSERT INTO measurements (timestamp, metric, value, unit, source, source_type, importer, imported_at, "
-                "hrv_algorithm, source_field) "
+                "hrv_algorithm, source_field, device_model) "
                 "VALUES (:timestamp, :metric, :value, :unit, :source, :source_type, :importer, :imported_at, "
-                ":hrv_algorithm, :source_field)",
+                ":hrv_algorithm, :source_field, :device_model)",
                 [
                     {
                         "timestamp": row["timestamp"],
@@ -206,6 +206,7 @@ def bulk_insert_measurements(
                         "imported_at": row.get("imported_at"),
                         "hrv_algorithm": algorithm,
                         "source_field": row.get("source_field"),
+                        "device_model": row.get("device_model"),
                     }
                     for row, algorithm in zip(rows, algorithms, strict=True)
                 ],

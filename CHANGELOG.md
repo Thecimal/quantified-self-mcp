@@ -7,6 +7,15 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Added
+
+- **Device model provenance (#99, phase 1).** Measurements have an optional `device_model` (schema migration 13),
+  filled only from explicit export fields: Apple Health `device`, Health Connect `metadata.device.model` and Garmin
+  activity `deviceName`. Existing rows stay `NULL`. A change between known models is disclosed in `data_health` and
+  caps claims (`device_model_changed_within_window`, `device_model_changed_between_windows`). Source priority,
+  daily values and HRV algorithm checks are unchanged. A database migrated to version 13 cannot be restored by an
+  older release's backup tool.
+
 ### Changed
 
 - **Trends and period comparisons can now reach `supported`.** A new practical-significance evaluator replaces
