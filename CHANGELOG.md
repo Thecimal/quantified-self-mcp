@@ -7,6 +7,33 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Changed
+
+- **`docs/compatibility.md` rewritten to be evidence-backed.** Every `TBD` cell is replaced with a precise
+  status (🔬 real-export tested, 🧪 fixture-tested, 🧩 implemented but not fixture-tested, or ❌ not provided by
+  the source), the table now covers all nine importers plus CSV instead of five, "Not supported: Garmin,
+  Fitbit" is removed (both have full adapters, tests, and in Fitbit's case real-export validation), the
+  nonexistent "Body fat (%)" row is replaced with a note that `body_fat` is not a registered metric, and "Mood
+  (1-5)" is corrected to the registry's actual 1-10 scale. A new Evidence section names the exact test function
+  backing every claim, including one real gap found in the audit: Health Auto Export's `heart_rate` is
+  implemented and documented but asserted by no test.
+- **`docs/fixtures.md`'s per-provider fixture table filled in.** Documents which fixtures are committed files
+  under `sample_data/` versus built inline in a test function (Oura, Health Connect and Google Fit have no
+  committed fixture file), and corrects "Adding a fixture" to say only the CSV/Apple Health pair is produced by
+  `generate_sample_data.py` — every other provider fixture is handwritten to match that vendor's documented
+  export shape.
+- **`docs/adapter-validation.md` gained a path for reporting a successful validation**, not just a problem: a
+  device owner whose import matched their provider's app now has concrete wording for the counts-only
+  [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) issue
+  (metrics and day counts, never values) instead of only being told to "record it in compatibility.md".
+
+### Added
+
+- **`tests/test_compatibility_doc_consistency.py`** — fails the build if `docs/compatibility.md` has an
+  ambiguous `TBD` table cell, if a 🔬 (real-export tested) cell names a provider with no real-data test evidence
+  on disk, or if `docs/fixtures.md`'s per-provider fixture table names a `sample_data/` file or inline test file
+  that does not exist.
+
 ### Fixed
 
 - A database created by an installed package no longer defaults to a location inside `site-packages`, where rebuilding the environment could delete it. New installs use the per-user data directory; a database already inside `site-packages` stays in use.
