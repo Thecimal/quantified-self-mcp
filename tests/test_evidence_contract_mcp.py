@@ -257,7 +257,7 @@ def _periods(a_days: int, b_days: int) -> dict:
         (14, 14, 0, 0, INSUFFICIENT),  # both empty
         (14, 14, 1, 14, INSUFFICIENT),  # one observation in A
         (3, 60, 3, 60, INSUFFICIENT),  # unequal windows: A too short for min_n_per_window
-        (14, 60, 14, 60, SUGGESTIVE),  # unequal but each adequate: the ceiling still applies
+        (14, 60, 14, 60, ClaimTier.DETECTABLE_NOT_MEANINGFUL),  # adequate, but under 1000 steps apart
         (14, 14, 14, 3, INSUFFICIENT),  # baseline period nearly empty
     ],
 )

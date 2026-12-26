@@ -98,10 +98,40 @@ Analytics tools classify each conclusion into one of four tiers (`insufficient`,
 
 | Analysis | Hard minimums (below = `insufficient`) | Quality checks that cap at `suggestive` | Current ceiling |
 | :--- | :--- | :--- | :--- |
-| `trend` | `>= 14` points, `>= 21` day span | `< 60%` coverage, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, top-3 points `> 50%` influence, source switch | `suggestive` (`practical_not_evaluated`) |
-| `window_comparison` | `>= 7` points per window | `< 60%` coverage per window, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, top-3 points `> 50%` influence, source switch | `suggestive` (`practical_not_evaluated`) |
+| `trend` | `>= 14` points, `>= 21` day span | `< 60%` coverage, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, source switch | `supported` (needs practical significance) |
+| `window_comparison` | `>= 7` points per window | `< 60%` coverage per window, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, source switch | `supported` (needs practical significance) |
 | `correlation` | `>= 20` paired days | `< 60%` coverage, gap `> 5` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, source switch | `suggestive` (`practical_not_evaluated`) |
 | `anomaly` | `>= 28` baseline days | Gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, source switch | `suggestive` (`practical_not_evaluated`) |
 | `baseline` | `>= 28` baseline days | `< 60%` coverage, gap `> 4` days, `< 50%` coverage in a window third, `> 35%` weekday/weekend skew, `runs_z < -1.96`, source switch | `supported` |
 
-These cutoffs are author-chosen rules of thumb (not clinically validated thresholds) meant to keep an LLM from turning sparse personal logs into confident claims. Note that `window_comparison`, `trend`, `correlation`, and `anomaly` currently cap at `suggestive` until a practical-significance / minimum-detectable-change evaluator is implemented.
+These cutoffs are author-chosen rules of thumb (not clinically validated thresholds) meant to keep an LLM from turning sparse personal logs into confident claims. `correlation` and `anomaly` cap at `suggestive` until they have their own practical-significance logic.
+
+### Practical significance (`trend`, `window_comparison`)
+
+A change can be detectable without being large enough to matter. A trend is judged by its least-squares change between the first and last observation, a comparison by the difference between the two period means.
+
+| Metric | Minimum meaningful change |
+| :--- | :--- |
+| `steps` | 1000 count |
+| `sleep_hours` | 0.5 h |
+| `resting_heart_rate` | 3 bpm |
+| `weight_kg` | 1 kg |
+| `workout_minutes` | 10 min |
+| `mood` | 1 point |
+| `water_ml` | 250 mL |
+| `heart_rate`, `hrv_ms` | none: never assessed |
+
+**These are engineering heuristics, not clinically validated thresholds or recommendations.** They are fixed per metric, in that metric's unit, and do not adapt to the person or the length of the window. `heart_rate` (depends on activity) and `hrv_ms` (depends on the algorithm and the individual) have none.
+
+"Detectable" below means the change is at least 2 standard errors, estimated from the data being judged.
+
+| Result | Highest tier | `must_state` |
+| :--- | :--- | :--- |
+| Reaches the minimum and is detectable | `supported` | (none) |
+| Detectable but below the minimum | `detectable_not_meaningful` | `change_below_practical_threshold` |
+| Below the minimum and not detectable | `suggestive` | `change_below_practical_threshold`, `change_within_noise` |
+| Reaches the minimum but is not detectable | `suggestive` | `change_within_noise` |
+| Trend whose robust (Theil-Sen) change does not reach the minimum, so a few points may be driving it | `suggestive` | `trend_driven_by_few_points` |
+| No threshold for the metric, or too little data | `suggestive` | `practical_not_assessed` |
+
+The tier is still the weakest of all dimensions: a large change never overrides too little data, poor coverage, gaps or a source change. The standard error treats days as independent, so it understates noise in autocorrelated series such as weight.

@@ -9,6 +9,14 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ### Changed
 
+- **Trends and period comparisons can now reach `supported`.** A new practical-significance evaluator replaces
+  their blanket `practical_not_evaluated` cap. A change must reach a per-metric minimum and stand out from the
+  data's own scatter; a trend must also hold under a robust slope estimate. Detectable but small changes are
+  `detectable_not_meaningful`. `heart_rate` and `hrv_ms` have no threshold and stay capped at `suggestive`.
+  The thresholds are engineering heuristics, not clinically validated. `correlation` and `anomaly` are unchanged.
+  Response schemas are unchanged; `must_state` can contain new reason codes. See
+  [`docs/tools.md`](docs/tools.md#practical-significance-trend-window_comparison).
+- **Evidence table corrected:** it listed a "top-3 points influence" check that was never implemented.
 - **`docs/compatibility.md` rewritten to be evidence-backed.** Every `TBD` cell is replaced with a precise
   status (🔬 real-export tested, 🧪 fixture-tested, 🧩 implemented but not fixture-tested, or ❌ not provided by
   the source), the table now covers all nine importers plus CSV instead of five, "Not supported: Garmin,

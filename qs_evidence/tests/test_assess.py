@@ -27,7 +27,8 @@ def gap_last(values, k):
     return values[: len(values) - k] + [None] * k
 
 
-CEILING_FACTORS = {"practical_not_evaluated"}
+# "m" is not a registered metric, so it has no practical threshold.
+UNASSESSED_FACTORS = {"practical_not_assessed"}
 # One consistent source, no tie-breaks: the provenance input a clean window supplies.
 CLEAN = SourceSummary(("src",), 0)
 
@@ -62,13 +63,20 @@ def test_every_registry_analysis_has_an_assess_entry_point_and_lists_exactly_its
     assert a.profile.analysis == analysis
 
 
-def test_out_of_scope_dimensions_are_absent_and_the_ceiling_names_what_was_not_evaluated():
+def test_out_of_scope_dimensions_are_absent_and_an_unassessed_one_is_named():
     a = assess_mod.assess_trend("m", pts(wave(30)), START, end_of(30), provenance=CLEAN)
     by = {d.dimension: d for d in a.profile.dimensions}
-    assert set(by) == {Dimension.SAMPLE, Dimension.TEMPORAL, Dimension.MISSINGNESS, Dimension.PROVENANCE}
+    assert set(by) == {
+        Dimension.SAMPLE,
+        Dimension.TEMPORAL,
+        Dimension.MISSINGNESS,
+        Dimension.PRACTICAL,
+        Dimension.PROVENANCE,
+    }
+    assert by.pop(Dimension.PRACTICAL).status == Status.NOT_ASSESSED
     assert all(d.status == Status.ADEQUATE for d in by.values())
     assert a.decision.tier == ClaimTier.SUGGESTIVE
-    assert a.decision.limiting_factors == ["practical_not_evaluated"]
+    assert a.decision.limiting_factors == ["practical_not_assessed"]
 
 
 # ---- same statistical effect, different evidence -> different decision ----------------------------
@@ -81,7 +89,7 @@ def test_trend_clean_vs_recent_gap_vs_tiny_sample():
     tiny = assess_mod.assess_trend("m", pts(wave(10)), START, end_of(10), effect)
 
     assert clean.profile.effect == gappy.profile.effect == effect
-    assert set(clean.decision.limiting_factors) == CEILING_FACTORS  # nothing wrong with the data itself
+    assert set(clean.decision.limiting_factors) == UNASSESSED_FACTORS  # nothing wrong with the data itself
     assert "recent_window_gap" in gappy.decision.limiting_factors
     assert "recent_window_gap" not in clean.decision.limiting_factors
     assert tiny.decision.tier == ClaimTier.INSUFFICIENT

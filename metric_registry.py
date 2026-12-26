@@ -49,6 +49,10 @@ class MetricDefinition:
     # Name used in validation errors, e.g. "resting_heart_rate (bpm)".
     # Defaults to the key.
     validation_label: str = ""
+    # Smallest change (in `unit`) treated as practically meaningful by
+    # qs_evidence.practical. An engineering heuristic, not a clinical
+    # threshold. None means no defensible value: never assessed as meaningful.
+    min_meaningful_change: float | None = None
 
     def __post_init__(self) -> None:
         # Keys end up in SQL identifiers (daily_metrics_wide column names,
@@ -85,8 +89,8 @@ def build_registry(definitions: Iterable[MetricDefinition]) -> Mapping[str, Metr
 # across every log_daily_metric call.
 METRICS = build_registry(
     [
-        MetricDefinition("steps", "int", "sum", 0, 200_000, unit="count"),
-        MetricDefinition("sleep_hours", "float", "sum", 0, 24, unit="h"),
+        MetricDefinition("steps", "int", "sum", 0, 200_000, unit="count", min_meaningful_change=1000),
+        MetricDefinition("sleep_hours", "float", "sum", 0, 24, unit="h", min_meaningful_change=0.5),
         MetricDefinition(
             "resting_heart_rate",
             "int",
@@ -95,9 +99,10 @@ METRICS = build_registry(
             250,
             unit="bpm",
             validation_label="resting_heart_rate (bpm)",
+            min_meaningful_change=3,
         ),
-        MetricDefinition("weight_kg", "float", "last", 1, 500, unit="kg"),
-        MetricDefinition("workout_minutes", "int", "sum", 0, 1440, unit="min"),
+        MetricDefinition("weight_kg", "float", "last", 1, 500, unit="kg", min_meaningful_change=1.0),
+        MetricDefinition("workout_minutes", "int", "sum", 0, 1440, unit="min", min_meaningful_change=10),
         MetricDefinition(
             "mood",
             "int",
@@ -105,8 +110,9 @@ METRICS = build_registry(
             1,
             10,
             validation_label="mood (expected on a 1-10 scale)",
+            min_meaningful_change=1,
         ),
-        MetricDefinition("water_ml", "int", "sum", 0, 10_000, unit="mL"),
+        MetricDefinition("water_ml", "int", "sum", 0, 10_000, unit="mL", min_meaningful_change=250),
         MetricDefinition(
             "heart_rate",
             "int",

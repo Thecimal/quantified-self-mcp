@@ -36,7 +36,7 @@ client to check what it actually returned. Each analytical result has a `claim.d
 **Tool:** `calculate_metric_trend` (`sleep_hours`)
 
 **A good response contains:** 30 days of values, a slope very close to zero with r² near 0, and the tier
-`suggestive` with `practical_not_evaluated`. In plain words: no clear change.
+`suggestive` with `change_below_practical_threshold` and `change_within_noise`. In plain words: no clear change.
 
 **It should not claim:** that your sleep is improving because the direction field says `increasing`, or give
 advice based on that slope.
@@ -76,9 +76,9 @@ random numbers, so this is a good example of a correlation that means nothing.
 **Tool:** `get_recent_changes` (`days=14`)
 
 **A good response contains:** a short list of changes, each with its own tier, some `suggestive` and some
-`insufficient`. None is `supported`: trends, comparisons, correlations and anomalies are currently
-[capped at `suggestive`](tools.md#evidence-thresholds--claim-tiers). Which metrics appear can shift with the
-day you run the demo.
+`insufficient`. The demo is mostly noise, so expect none to be `supported`; correlations and anomalies are
+[capped at `suggestive`](tools.md#evidence-thresholds--claim-tiers) in any case. Which metrics appear can shift
+with the day you run the demo.
 
 **It should not claim:** that any change is proven or significant, or that a metric missing from the list did
 not change.

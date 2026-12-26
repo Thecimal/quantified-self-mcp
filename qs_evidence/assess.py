@@ -20,6 +20,7 @@ from typing import Any
 
 from .missingness import evaluate_missingness
 from .models import ClaimDecision, Dimension, DimensionResult, EvidenceProfile, Status
+from .practical import evaluate_period_difference, evaluate_trend_magnitude
 from .provenance import SourceSummary, evaluate_provenance
 from .registry import AnalysisSpec, load_registry
 from .resolver import resolve
@@ -144,6 +145,7 @@ def assess_trend(
             Dimension.SAMPLE: evaluate_trend(_days(start, len(values)), values, t),
             Dimension.TEMPORAL: evaluate_temporal(values, start, t),
             Dimension.MISSINGNESS: _missingness(metric, values, start, end, covariates, t),
+            Dimension.PRACTICAL: evaluate_trend_magnitude(metric, values),
             Dimension.PROVENANCE: evaluate_provenance({"window": provenance}),
         },
     )
@@ -180,6 +182,7 @@ def assess_window_comparison(
                     "period_b": _missingness(metric, b, *range_b, covariates, t),
                 },
             ),
+            Dimension.PRACTICAL: evaluate_period_difference(metric, a, b),
             Dimension.PROVENANCE: evaluate_provenance(
                 {"period_a": provenance_a, "period_b": provenance_b}, same_metric=True
             ),

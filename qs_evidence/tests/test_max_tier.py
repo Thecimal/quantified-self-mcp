@@ -65,5 +65,6 @@ def test_the_ceiling_never_raises_a_weaker_tier():
 
 def test_registry_loads_the_ceiling_and_baseline_has_none():
     reg = load_registry()
-    assert reg["trend"].max_tier == CEILING
+    assert reg["correlation"].max_tier == reg["anomaly"].max_tier == CEILING
+    assert reg["trend"].max_tier is None and reg["window_comparison"].max_tier is None
     assert reg["baseline"].max_tier is None

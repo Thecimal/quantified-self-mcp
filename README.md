@@ -184,7 +184,7 @@ Analysis Result
      ↓
 claim: ClaimEvidence
      ├── evidence   → Raw coverage observed (days logged, max gap, freshness)
-     ├── profile    → Dimension checks (sample size, temporal spread, missingness, provenance)
+     ├── profile    → Dimension checks (sample size, temporal spread, missingness, practical significance, provenance)
      └── decision   → Claim tier + mandatory caveats (must_state):
                       [ insufficient | suggestive | detectable_not_meaningful | supported ]
 ```
@@ -203,7 +203,7 @@ claim: ClaimEvidence
 
 HRV is always in milliseconds, but providers report different statistics: Apple Health records **SDNN**; WHOOP, Oura and Health Connect's RMSSD record report **RMSSD**. They aren't interchangeable and there is no reliable conversion, so no normalization is attempted. Every HRV value records the algorithm its provider field states (`sdnn`, `rmssd` or `unknown`), and a baseline, trend, anomaly scan, comparison or correlation over a range that mixes them is refused with `incompatible_statistics` rather than computed. A switch from an Apple Watch to an Oura ring therefore can't show up as a "change" in your HRV. See [HRV measurement algorithm](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md#hrv-measurement-algorithm).
 
-> **Note:** The cutoffs in [`qs_evidence/registry.yaml`](https://github.com/Thecimal/quantified-self-mcp/blob/main/qs_evidence/registry.yaml) are conservative engineering heuristics (not clinical criteria). Today, trends, comparisons, correlations, and anomalies cap at `suggestive` (`practical_not_evaluated`) until practical effect-size checking is implemented; only `baseline` can reach `supported`. See [Evidence Thresholds & Claim Tiers](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md#evidence-thresholds--claim-tiers) for the exact numbers.
+> **Note:** The cutoffs in [`qs_evidence/registry.yaml`](https://github.com/Thecimal/quantified-self-mcp/blob/main/qs_evidence/registry.yaml) are conservative engineering heuristics (not clinical criteria). Trends and period comparisons can reach `supported` only if the change is also large enough to matter for that metric, not merely detectable. Correlations and anomalies still cap at `suggestive` (`practical_not_evaluated`). See [Evidence Thresholds & Claim Tiers](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md#evidence-thresholds--claim-tiers) for the exact numbers.
 
 ---
 

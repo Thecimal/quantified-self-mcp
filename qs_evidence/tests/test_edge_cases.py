@@ -131,13 +131,13 @@ def test_adequate_count_but_clustered_in_time_cannot_be_supported():
     assert {"long_gap", "uneven_coverage_across_window"} & codes(a)
 
 
-def test_outlier_driven_trend_is_never_supported_while_practical_is_unevaluated():
+def test_outlier_driven_trend_is_never_supported():
     values = noisy(30)
     values[-1] = 500.0  # one extreme final point drives the OLS slope
-    a = assess_mod.assess_trend("m", pts(values), START, end_of(30))
+    a = assess_mod.assess_trend("steps", pts(values), START, end_of(30))
     assert a.profile.get(Dimension.ROBUSTNESS) is None  # out of scope until an evaluator exists, never "adequate"
     assert a.decision.tier != ClaimTier.SUPPORTED
-    assert "practical_not_evaluated" in codes(a)
+    assert a.profile.get(Dimension.PRACTICAL).status != Status.ADEQUATE
 
 
 # ---- correlation: few pairs, constant series ----------------------------------------------------
