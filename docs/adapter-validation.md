@@ -28,7 +28,25 @@ Oura, Health Connect, CSV):
    report the records as unchanged rather than updated or added.
 5. If you use `--replace`, confirm only the intended days are removed.
 
-Record each result in `docs/compatibility.md`.
+Then report what you found — whether it matched or not — using one of the two sections below. Either way,
+maintainers update `docs/compatibility.md` (and its [Evidence](compatibility.md#evidence) section) from the
+issue, crediting your report; you do not need to edit the doc yourself.
+
+## Reporting a successful validation
+
+If every metric you checked matched, your report is still useful: it is what turns a 🧪 (fixture-tested) cell
+in `docs/compatibility.md` into evidence that something has actually been checked against a real export, and,
+once enough reports agree, eventually 🔬 (real-export tested). Open the same
+[Import check (counts only)](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml)
+issue used for a problem report and fill it in as usual (device/app, the `--report` output), but in the
+**"Does anything look wrong?"** field, write a plain confirmation instead of describing a problem, for example:
+
+> No — steps, sleep and resting heart rate matched the [App] app for all 7 days I checked. HRV not checked
+> (my provider doesn't show it in-app).
+
+Say which metrics you checked and how many days, never the values themselves: "7 of 7 days matched" is a count,
+not a health value, and is exactly what `docs/compatibility.md` needs to cite. Do not paste the provider app's
+numbers alongside the import's numbers, even to show they agree — a day count that they agree is enough.
 
 ## Reporting a problem
 

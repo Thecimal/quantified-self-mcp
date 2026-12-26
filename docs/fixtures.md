@@ -17,20 +17,42 @@ have gaps; there is no HRV or heart rate. `--demo` writes only into a new, empty
 
 ## Per-provider fixtures
 
-| Provider       | Fixture file | Ingest command |
-|----------------|--------------|----------------|
-| Apple Health   | TBD          | `quantified-self-init-db <file>.xml` |
-| WHOOP          | TBD          | `quantified-self-init-db <file>.json --source whoop` |
-| Oura           | TBD          | `quantified-self-init-db <file>.json --source oura` |
-| Health Connect | TBD          | `quantified-self-init-db <file>.zip` |
-| CSV            | TBD          | `quantified-self-init-db <file>.csv` |
+| Provider            | Fixture file | Ingest command |
+|---------------------|--------------|----------------|
+| Apple Health        | `sample_data/apple_health_sample.xml` | `quantified-self-init-db <file>.xml` |
+| Health Connect      | *inline in `tests/test_health_connect_canonical.py`* (no committed `sample_data` file) | `quantified-self-init-db <file>.json --source health-connect` |
+| WHOOP               | `sample_data/whoop_sample.json` | `quantified-self-init-db <file>.json --source whoop` |
+| Oura                | *inline in `tests/test_oura_adapter.py`* (no committed `sample_data` file) | `quantified-self-init-db <file>.json --source oura` |
+| Google Fit          | *inline in `tests/test_google_fit_adapter.py`* (no committed `sample_data` file) | `quantified-self-init-db <file>.zip --source google-fit` |
+| Fitbit              | `sample_data/fitbit_sample.json` | `quantified-self-init-db <file>.json --source fitbit` |
+| Garmin              | `sample_data/garmin_sample.json` | `quantified-self-init-db <file>.json --source garmin` |
+| Health Auto Export  | `sample_data/health_auto_export_sample.json` | `quantified-self-init-db <file>.json --source health-auto-export` |
+| HealthSave          | `sample_data/healthsave_sample.csv` | `quantified-self-init-db <file>.csv --source healthsave` |
+| CSV (generic)       | `sample_data/health_sample.csv` | `quantified-self-init-db <file>.csv` |
+
+"Inline" fixtures are JSON built directly inside the test function (written to `tmp_path`) rather than a file
+checked into `sample_data/`; the adapter and its expected values are exercised exactly the same way, there is
+just no standalone file to point to. See [compatibility.md](compatibility.md#evidence) for which test function
+to read for each provider.
 
 ## Adding or regenerating a fixture
 
-1. Generate it with a seeded, deterministic script (TBD: path under `scripts/`).
-2. Remove or replace any real identifiers.
-3. Add a test under `tests/` that ingests it and asserts the expected metrics.
-4. Update [compatibility.md](compatibility.md).
+Only two of the files above are generated rather than handwritten: `health_sample.csv` and
+`apple_health_sample.xml` come from one seeded random walk in `sample_data/generate_sample_data.py`
+(`python sample_data/generate_sample_data.py` regenerates them byte-for-byte identical to what's checked in,
+verified by `tests/test_sample_data.py`). Every other fixture in the table above — the per-provider JSON/CSV
+files and the inline fixtures built in test functions — is handwritten to match that provider's documented
+export shape (WHOOP and Oura from their published API docs, since no public sample export exists for either).
+
+To add or change a fixture:
+
+1. For the CSV/Apple Health pair, extend `generate_sample_data.py` and regenerate; for every other provider,
+   hand-write JSON/CSV matching the vendor's documented export shape (or extend the inline fixture in the
+   relevant test file).
+2. Remove or replace any real identifiers — never copy a real export's values into `sample_data/` or a test file.
+3. Add or update a test under `tests/` that ingests it and asserts the expected metrics (exact values, not just
+   which columns are present).
+4. Update [compatibility.md](compatibility.md), including its Evidence section, in the same change.
 
 ## Running the tests
 
