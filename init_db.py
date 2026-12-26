@@ -79,12 +79,16 @@ from typing import Any, NamedTuple
 from import_adapters import ADAPTERS, AdaptedImport, RowError, detect_adapter
 from ingest import normalize_batch
 from logic import (
+    DEMO_SOURCE_FILE,
     connect_writable,
     dataset_coverage,
     default_data_dir,
     ensure_schema,
+    has_recorded_data,
     import_measurements,
+    is_demo_only,
     measurement_rows_from_daily,
+    readonly_connection,
     record_import_finish,
     record_import_start,
     validate_metrics,
@@ -589,6 +593,23 @@ def import_adapted(
     return ImportOutcome(stats, len(parsed_rows), skipped, list(adapted.present_columns))
 
 
+def _refuse_demo_over_real_data(db_path: Path) -> None:
+    """Exit, having written nothing, unless db_path is absent, empty of records or holds only demo data."""
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return
+    try:
+        with readonly_connection(db_path) as conn:
+            safe = not has_recorded_data(conn) or is_demo_only(conn)
+    except Exception:  # not SQLite, wrong passphrase, unreadable: all reasons not to write
+        safe = False
+    if not safe:
+        sys.exit(
+            f"Error: {db_path} already exists and may hold real data, so --demo did not touch it.\n"
+            "Next step: put the demo in its own file, for example:\n"
+            "  quantified-self-init-db --demo --db-path ~/quantified-self-demo.db"
+        )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Load a health-data export into the Quantified Self health SQLite database."
@@ -666,21 +687,20 @@ def main() -> None:
 
         from sample_data.generate_sample_data import generate_rows, write_csv
 
+        _refuse_demo_over_real_data(db_path)
         # 60 days ending yesterday so get_data_status reports CURRENT
         start_date = date.today() - timedelta(days=60)
         rows = generate_rows(seed=42, days=60, start_date=start_date)
-        with tempfile.NamedTemporaryFile(mode="w+", suffix=".csv", delete=False) as tf:
-            temp_path = Path(tf.name)
-        try:
-            write_csv(rows, temp_path)
-            init_health_db(temp_path, db_path, args.replace, "csv", {}, args.report)
-            print("\n✨ Demo database initialized with 60 days of realistic health data!")
-            print(f"Database ready at: {db_path}")
-            print("Connect your MCP client (Claude Desktop / Cursor / Windsurf) and ask:")
-            print('  • "How has my sleep and resting heart rate changed over the last 30 days?"')
-            print('  • "Run my weekly health review."')
-        finally:
-            temp_path.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            demo_csv = Path(tmp_dir) / DEMO_SOURCE_FILE
+            write_csv(rows, demo_csv)
+            # Always replace: the guard above proved there is nothing but demo data to replace, and a
+            # later re-run then re-dates the same 60 days instead of accumulating old ones.
+            init_health_db(demo_csv, db_path, True, "csv", {}, args.report)
+        print("\n✨ Demo database initialized with 60 days of SYNTHETIC data (not real health data).")
+        print(f"Database ready at: {db_path}")
+        print("Next: run quantified-self-doctor with the same --db-path, then connect your MCP client and ask:")
+        print('  • "How has my sleep duration changed over the last 30 days?"')
         return
 
     if not args.source_path:

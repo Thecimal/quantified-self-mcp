@@ -1,6 +1,10 @@
 # Importing Health Data
 
-Quantified Self MCP stores your health history in a local SQLite database (`data/health.db`).
+Just trying it out? Start with the demo data in [getting-started.md](getting-started.md), and keep your own data in a
+separate database file from the demo.
+
+Quantified Self MCP stores your health history in a local SQLite database (`data/health.db` in a source
+checkout, the per-user data directory when installed; `--db-path` or `HEALTH_DB_PATH` overrides).
 You can import data from CSV exports, Apple Health (`.zip` or `export.xml`), Health Auto Export JSON, HealthSave CSV/JSON, Garmin Connect GDPR JSON/CSV, Fitbit Google Takeout JSON/CSV, Oura Ring API (v2) JSON, Android Health Connect JSON, Google Fit Takeout, or WHOOP Developer API (v2) JSON using `quantified-self-init-db` (or `python init_db.py`).
 
 ## Quick Start

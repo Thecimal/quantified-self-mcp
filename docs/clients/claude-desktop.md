@@ -1,40 +1,74 @@
 # Claude Desktop
 
-Tested with Claude Desktop on macOS, Windows, and Linux.
+Start with the [README Quick start](../../README.md#-quick-start): it installs the package and creates a demo
+database. This page covers the configuration in detail.
 
----
+## 1. Get your configuration
 
-## Option 1: Run with `uvx` (Recommended — No clone needed)
+```bash
+quantified-self-doctor --print-config --db-path ~/quantified-self-demo.db
+```
 
-If you have `uv` installed, Claude Desktop can run Quantified Self MCP directly without managing virtual environments:
+It prints a ready-to-paste entry with the absolute paths for your machine:
 
-Open your Claude Desktop configuration file:
+```json
+{
+  "mcpServers": {
+    "quantified-self": {
+      "command": "/Users/you/.local/bin/quantified-self-mcp",
+      "env": { "HEALTH_DB_PATH": "/Users/you/quantified-self-demo.db" }
+    }
+  }
+}
+```
+
+Absolute paths matter because desktop apps often do not see your terminal's `PATH`.
+
+`--print-config` needs a release newer than 0.12.1. On 0.12.1, write the entry yourself: take `command` from
+`which quantified-self-mcp` (Windows: `where quantified-self-mcp`) and set `HEALTH_DB_PATH` to the full path of
+your database. In JSON on Windows, write each backslash twice.
+
+## 2. Edit the configuration file
+
+In Claude Desktop, open **Settings → Developer → Edit Config**. That opens the file the app actually reads,
+usually:
+
 - **macOS**: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows**: `%APPDATA%\Claude\claude_desktop_config.json`
 - **Linux**: `~/.config/Claude/claude_desktop_config.json`
 
-Or in the app: **Settings → Developer → Edit Config**.
+If the file already has an `mcpServers` object, add only the `quantified-self` entry inside it. Do not replace
+your other servers.
 
-Add this entry under `mcpServers`:
+## 3. Restart and check
+
+Quit Claude Desktop completely (closing the window is not enough) and reopen it. `quantified-self` should be
+listed among the connected tools.
+
+## Troubleshooting
+
+- **Server missing or failed:** check that the file is valid JSON and that `command` exists. Claude Desktop's
+  MCP logs are reachable from the same Developer settings.
+- **Wrong or empty data:** `HEALTH_DB_PATH` must name the database you loaded. Run
+  `quantified-self-doctor --db-path <that file>`.
+
+## Alternative: `uvx`, without installing
 
 ```json
 {
   "mcpServers": {
     "quantified-self": {
       "command": "uvx",
-      "args": ["quantified-self-mcp"]
+      "args": ["quantified-self-mcp"],
+      "env": { "HEALTH_DB_PATH": "~/quantified-self-demo.db" }
     }
   }
 }
 ```
 
----
+If the app cannot find `uvx`, replace it with the full path from `which uvx`.
 
-## Option 2: Local Source / Virtual Environment
-
-If you are developing locally or prefer a fixed virtual environment:
-
-### 1. Clone & Install
+## From a source checkout
 
 ```bash
 git clone https://github.com/Thecimal/quantified-self-mcp.git
@@ -42,47 +76,6 @@ cd quantified-self-mcp
 python3 -m venv .venv
 source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e .
-```
-
-### 2. Import Data
-
-```bash
-quantified-self-init-db sample_data/health_sample.csv
-```
-
-### 3. Configure Claude Desktop
-
-Add this entry under `mcpServers` in `claude_desktop_config.json`:
-
-**macOS / Linux**:
-```json
-{
-  "mcpServers": {
-    "quantified-self": {
-      "command": "/absolute/path/to/quantified-self-mcp/.venv/bin/quantified-self-mcp"
-    }
-  }
-}
-```
-
-**Windows**:
-```json
-{
-  "mcpServers": {
-    "quantified-self": {
-      "command": "C:\\absolute\\path\\to\\quantified-self-mcp\\.venv\\Scripts\\quantified-self-mcp.exe"
-    }
-  }
-}
-```
-
----
-
-## 4. Restart Claude Desktop
-
-Fully quit and reopen Claude Desktop (closing the window is not enough). Look for the hammer/tools icon in the chat input — `quantified-self` tools should be active.
-
-Ask Claude:
-```text
-How has my sleep and resting heart rate changed over the last 30 days?
+quantified-self-init-db --demo --db-path ~/quantified-self-demo.db
+quantified-self-doctor --print-config --db-path ~/quantified-self-demo.db
 ```

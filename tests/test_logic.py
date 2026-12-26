@@ -942,6 +942,20 @@ def test_default_data_dir_falls_back_when_source_checkout_is_not_writable(tmp_pa
     assert result == tmp_path / "fake-home-data" / "quantified-self-mcp"
 
 
+def test_default_data_dir_never_puts_new_data_inside_an_installed_package(tmp_path):
+    installed = tmp_path / "venv" / "lib" / "site-packages"
+    installed.mkdir(parents=True)
+    assert default_data_dir(installed).name == "quantified-self-mcp"
+    assert not (installed / "data").exists()
+
+
+def test_default_data_dir_keeps_a_database_already_inside_an_installed_package(tmp_path):
+    installed = tmp_path / "site-packages"
+    (installed / "data").mkdir(parents=True)
+    (installed / "data" / "health.db").touch()
+    assert default_data_dir(installed) == installed / "data"
+
+
 def test_dir_is_writable_true_for_a_real_writable_path(tmp_path):
     from logic import _dir_is_writable
 
