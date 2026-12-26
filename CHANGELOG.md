@@ -7,6 +7,16 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Fixed
+
+- A database created by an installed package no longer defaults to a location inside `site-packages`, where rebuilding the environment could delete it. New installs use the per-user data directory; a database already inside `site-packages` stays in use.
+- `quantified-self-init-db --demo` no longer writes synthetic data into a database that holds anything but demo data.
+
+### Changed
+
+- `quantified-self-doctor` reports `PASS`/`WARN`/`FAIL` with next steps, checks schema version and integrity, accepts `--db-path`, prints a client configuration with `--print-config`, and exits 1 on any `FAIL`.
+- One quick start in the README, with a new [getting-started guide](docs/getting-started.md) and an end-to-end onboarding test.
+
 ### Security
 
 - Tools that only read now open the database read-only. Schema setup and migrations run once at server start-up, which now fails if the database cannot be initialized.

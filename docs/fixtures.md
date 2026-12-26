@@ -10,6 +10,11 @@
 quantified-self-init-db --demo   # seeds 60 days of synthetic data
 ```
 
+The values come from `generate_rows(seed=42, days=60)` in `sample_data/generate_sample_data.py`, dated to end
+yesterday. Steps, sleep and resting heart rate are present every day; weight, workout minutes, mood and water
+have gaps; there is no HRV or heart rate. `--demo` writes only into a new, empty or demo-only database. See
+[getting-started.md](getting-started.md) for the per-metric counts, pinned by `tests/test_onboarding_smoke.py`.
+
 ## Per-provider fixtures
 
 | Provider       | Fixture file | Ingest command |

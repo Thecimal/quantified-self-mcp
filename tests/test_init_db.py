@@ -9,6 +9,7 @@ file, init_db.py was only exercised by CI's single happy-path CSV
 values, and --db-path/--replace had no test coverage at all.
 """
 
+import contextlib
 import os
 import sqlite3
 import subprocess
@@ -28,7 +29,12 @@ from init_db import (
     _to_int,
     init_health_db,
 )  # noqa: E402
-from logic import daily_metrics_wide  # noqa: E402
+from logic import (  # noqa: E402
+    connect_writable,
+    daily_metrics_wide,
+    ensure_schema,
+    upsert_daily_metric_measurements,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SAMPLE_CSV = REPO_ROOT / "sample_data" / "health_sample.csv"
@@ -576,3 +582,61 @@ def test_cli_demo_rejects_source_path(tmp_path):
 def _minimal_env():
     # Keep PATH etc. so the subprocess's Python can actually run.
     return dict(os.environ)
+
+
+def _demo(db_path, *extra):
+    return subprocess.run(
+        [sys.executable, str(REPO_ROOT / "init_db.py"), "--demo", "--db-path", str(db_path), *extra],
+        capture_output=True,
+        text=True,
+    )
+
+
+def _snapshot(db_path):
+    with contextlib.closing(sqlite3.connect(db_path)) as conn:
+        return conn.execute("SELECT date, metric, value FROM daily_metrics ORDER BY 1, 2").fetchall()
+
+
+def test_demo_rerun_is_idempotent(tmp_path):
+    db_path = tmp_path / "demo.db"
+    assert _demo(db_path).returncode == 0
+    first = _snapshot(db_path)
+    assert _demo(db_path).returncode == 0
+    assert _snapshot(db_path) == first
+
+
+@pytest.mark.parametrize("extra", [(), ("--replace",)])
+def test_demo_refuses_a_personal_import(tmp_path, extra):
+    db_path = tmp_path / "mine.db"
+    init_health_db(REPO_ROOT / "sample_data" / "health_sample.csv", db_path, replace=False)
+    before = _snapshot(db_path)
+    result = _demo(db_path, *extra)
+    assert result.returncode != 0 and "did not touch it" in result.stderr
+    assert _snapshot(db_path) == before
+
+
+def test_demo_refuses_once_something_was_logged_into_it(tmp_path):
+    db_path = tmp_path / "demo.db"
+    assert _demo(db_path).returncode == 0
+    conn = connect_writable(db_path)
+    upsert_daily_metric_measurements(conn, "2026-01-01", {"mood": 4})
+    conn.commit()
+    conn.close()
+    before = _snapshot(db_path)
+    assert _demo(db_path).returncode != 0
+    assert _snapshot(db_path) == before
+
+
+def test_demo_refuses_a_file_that_is_not_a_database(tmp_path):
+    path = tmp_path / "notes.txt"
+    path.write_text("not a database " * 100)
+    assert _demo(path).returncode != 0
+    assert path.read_text() == "not a database " * 100
+
+
+def test_demo_accepts_an_initialized_but_empty_database(tmp_path):
+    db_path = tmp_path / "empty.db"
+    conn = connect_writable(db_path)
+    ensure_schema(conn)
+    conn.close()
+    assert _demo(db_path).returncode == 0

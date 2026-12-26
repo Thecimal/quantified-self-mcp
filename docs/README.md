@@ -4,6 +4,7 @@ Comprehensive guides and technical references for Quantified Self MCP.
 
 ## Guides
 
+* **[Getting Started](getting-started.md)**: Install, demo data, Claude Desktop and five example questions.
 * **[Importing Health Data](importing.md)**: Importing CSVs, Apple Health (`.zip` / `export.xml`), Oura Ring API (v2) JSON, Android Health Connect, Google Fit Takeout, and WHOOP Developer API (v2) JSON.
 * **[Automated Apple Health Sync](apple-health-auto-sync.md)**: Keep `health.db` updated automatically via the local webhook receiver (`quantified-self-sync listen`), iOS Shortcuts, Health Auto Export, and incremental upserts.
 * **[Adding a Sync Connector](adding-a-connector.md)**: Write a live sync connector (Strava, WHOOP, Withings, Dexcom, Garmin, Polar, Eight Sleep, ...) in one file, with mocked tests.

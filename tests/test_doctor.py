@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 import subprocess
@@ -25,41 +26,71 @@ def _make_db(tmp_path: Path, with_data: bool) -> Path:
     return db_path
 
 
-def test_check_python_current_interpreter():
-    assert doctor.check_python() is True
+def test_check_python_current_interpreter(capsys):
+    report = doctor.Report()
+    doctor.check_python(report)
+    assert not report.failed
+    assert capsys.readouterr().out.startswith("PASS")
 
 
-def test_check_database_missing(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(doctor, "HEALTH_DB", tmp_path / "data" / "health.db")
-    assert doctor.check_database() is None
-
-
-def test_check_days_and_metrics(tmp_path, monkeypatch):
-    db_path = _make_db(tmp_path, with_data=True)
-    monkeypatch.setattr(doctor, "HEALTH_DB", db_path)
-    conn = sqlite3.connect(db_path)
-    assert doctor.check_days(conn) == 30
-    assert doctor.check_metrics(conn) >= 3
-    conn.close()
-
-
-def test_check_days_empty_db(tmp_path, monkeypatch):
-    db_path = _make_db(tmp_path, with_data=False)
-    conn = sqlite3.connect(db_path)
-    assert doctor.check_days(conn) == 0
-    conn.close()
+def test_missing_database_is_a_first_run_warning(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "find_server_command", lambda: "/x/quantified-self-mcp")
+    db_path = tmp_path / "data" / "health.db"
+    assert doctor.main(["--db-path", str(db_path)]) == 0
+    out = capsys.readouterr().out
+    assert "expected on a first run" in out
+    assert "quantified-self-init-db --demo" in out
+    assert "FAIL" not in out
+    assert not db_path.exists() and not db_path.parent.exists(), "the doctor only reads"
 
 
 def test_main_runs_end_to_end(tmp_path, monkeypatch, capsys):
-    _make_db(tmp_path, with_data=True)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(doctor, "HEALTH_DB", tmp_path / "data" / "health.db")
-    assert doctor.main() == 0
+    db_path = _make_db(tmp_path, with_data=True)
+    monkeypatch.setattr(doctor, "HEALTH_DB", db_path)
+    monkeypatch.setattr(doctor, "find_server_command", lambda: "/x/quantified-self-mcp")
+    assert doctor.main([]) == 0
     out = capsys.readouterr().out
     assert "Next step:" in out
     assert "Database contains 30 days" in out
-    assert "\u2717" not in out
+    assert f"Schema version {doctor.SCHEMA_VERSION}" in out
+    assert "FAIL" not in out
+
+
+def test_empty_database_warns(tmp_path, capsys):
+    db_path = _make_db(tmp_path, with_data=False)
+    doctor.main(["--db-path", str(db_path)])
+    assert "WARN  Database contains 0 days" in capsys.readouterr().out
+
+
+def test_unreadable_database_fails_without_quoting_it(tmp_path, capsys):
+    db_path = tmp_path / "health.db"
+    db_path.write_text("private-health-note " * 100)
+    assert doctor.main(["--db-path", str(db_path)]) == 1
+    out = capsys.readouterr().out
+    assert "FAIL  Database could not be read" in out
+    assert "private-health-note" not in out
+
+
+def test_newer_schema_fails(tmp_path, capsys):
+    db_path = _make_db(tmp_path, with_data=False)
+    conn = sqlite3.connect(db_path)
+    conn.execute(f"PRAGMA user_version = {doctor.SCHEMA_VERSION + 1}")
+    conn.close()
+    assert doctor.main(["--db-path", str(db_path)]) == 1
+    assert "is newer than this release" in capsys.readouterr().out
+
+
+def test_passphrase_value_is_never_printed(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("HEALTH_DB_PASSPHRASE", "hunter2-secret")
+    doctor.main(["--db-path", str(tmp_path / "h.db")])
+    assert "hunter2-secret" not in capsys.readouterr().out
+
+
+def test_print_config_is_json_with_absolute_paths(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(doctor, "find_server_command", lambda: "/x/quantified-self-mcp")
+    assert doctor.main(["--print-config", "--db-path", str(tmp_path / "h.db")]) == 0
+    entry = json.loads(capsys.readouterr().out)["mcpServers"]["quantified-self"]
+    assert entry == {"command": "/x/quantified-self-mcp", "env": {"HEALTH_DB_PATH": str((tmp_path / "h.db").resolve())}}
 
 
 def test_health_db_follows_health_db_path(tmp_path):

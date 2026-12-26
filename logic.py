@@ -467,9 +467,55 @@ def default_data_dir(base_dir: Path) -> Path:
     entirely.
     """
     source_checkout_dir = base_dir / "data"
+    # An installed package must not keep data inside its own environment: a virtualenv's (or uv/pipx
+    # tool's) site-packages is writable, but upgrading or rebuilding the environment can delete it. A
+    # database an earlier release already created there stays in use, so nothing appears to vanish.
+    if {"site-packages", "dist-packages"} & set(base_dir.parts):
+        if (source_checkout_dir / "health.db").is_file():
+            return source_checkout_dir
+        return _user_data_dir() / "quantified-self-mcp"
     if _dir_is_writable(source_checkout_dir):
         return source_checkout_dir
     return _user_data_dir() / "quantified-self-mcp"
+
+
+# ---------------------------------------------------------------------------
+# Demo database recognition
+# ---------------------------------------------------------------------------
+
+# The file name `quantified-self-init-db --demo` records in the `imports` table.
+DEMO_SOURCE_FILE = "quantified-self-demo.csv"
+
+# Tables that hold configuration seeded by the schema, not anything a person recorded.
+_SEEDED_TABLES = frozenset({"aggregation_rules", "source_priority", "sqlite_sequence"})
+
+
+def has_recorded_data(conn: sqlite3.Connection) -> bool:
+    """Whether any non-configuration table holds a row. Read-only."""
+    tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    return any(
+        conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone() is not None
+        for table in tables
+        if table not in _SEEDED_TABLES
+    )
+
+
+def is_demo_only(conn: sqlite3.Connection) -> bool:
+    """Whether everything recorded came from --demo. False when in doubt. Read-only."""
+
+    def count(query: str, *params: str) -> int:
+        return int(conn.execute(query, params).fetchone()[0])
+
+    try:
+        return (
+            count("SELECT COUNT(*) FROM imports WHERE source_file = ?", DEMO_SOURCE_FILE) > 0
+            and count("SELECT COUNT(*) FROM imports WHERE source_file IS NOT ?", DEMO_SOURCE_FILE) == 0
+            and count("SELECT COUNT(*) FROM measurements WHERE importer IS NOT 'csv'") == 0
+            and count("SELECT COUNT(*) FROM workout_sessions") == 0
+            and count("SELECT COUNT(*) FROM sync_state") == 0
+        )
+    except db_error_types():
+        return False
 
 
 # ---------------------------------------------------------------------------

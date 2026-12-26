@@ -25,7 +25,6 @@ A local-first Model Context Protocol (MCP) server for personal health exports (A
 </p>
 
 <p align="center">
-  <a href="#-instant-client-setup"><b>⚡ Instant Client Setup</b></a> •
   <a href="#-quick-start"><b>🚀 Quick Start</b></a> •
   <a href="#-why-quantified-self-mcp"><b>💡 Why This?</b></a> •
   <a href="#-data-quality-caveats--provenance"><b>🔎 Data-Quality Checks</b></a> •
@@ -41,122 +40,109 @@ A local-first Model Context Protocol (MCP) server for personal health exports (A
 
 ---
 
-## ⚡ Instant Client Setup
-
-Try it in 20 seconds with 60 days of synthetic sample data (no health export required):
-
-```bash
-pip install quantified-self-mcp
-quantified-self-init-db --demo
-```
-
-Then connect your AI client. **Storage and analytics always stay in local SQLite** — choose a **100% local model** (LM Studio / Ollama) for zero-cloud inference, or a **cloud assistant** (Claude Desktop / Cursor / Windsurf) with optional `HEALTH_PRIVATE_FIELDS` redaction:
-
-### 100% Local AI: LM Studio & Ollama (Zero Cloud Inference)
-
-* **LM Studio:** Open **Program → Install → Edit `mcp.json`** (see [LM Studio Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/lm-studio.md)) and load any tool-calling model (e.g., Qwen or Llama):
-
-```json
-{
-  "mcpServers": {
-    "quantified-self": {
-      "command": "uvx",
-      "args": ["quantified-self-mcp"]
-    }
-  }
-}
-```
-
-* **Ollama + Open WebUI:** Bridge stdio MCP to Open WebUI via `mcpo` (see [Open WebUI Setup Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/open-webui.md)):
-
-```bash
-mcpo --port 8765 -- uvx quantified-self-mcp
-```
-Then add `http://localhost:8765` under **Settings → Tools → Add Tool Server** in Open WebUI.
-
-### Cloud Assistants (Local SQLite + Cloud LLM)
-
-* **Claude Desktop:** Add to `claude_desktop_config.json` (`~/Library/Application Support/Claude/` on macOS, `%APPDATA%\Claude\` on Windows, `~/.config/Claude/` on Linux):
-
-```json
-{
-  "mcpServers": {
-    "quantified-self": {
-      "command": "uvx",
-      "args": ["quantified-self-mcp"]
-    }
-  }
-}
-```
-*(Or point `"command"` to your installed `quantified-self-mcp` binary if installed via pip).*
-
-* **Cursor:** Add to `.cursor/mcp.json` or **Settings → Features → MCP Servers → Add New MCP Server** using the same JSON block above ([Cursor Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/cursor.md)).
-* **Windsurf:** Add the same JSON block to your `mcp_config.json`.
-
-> **Tip:** **Need step-by-step setup for Android Health Connect or Automated Apple Health Sync?**
-> See [Client Guides](https://github.com/Thecimal/quantified-self-mcp/tree/main/docs/clients) and [Automated Apple Health Sync](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md).
-
----
-
 ## 🚀 Quick Start
+
+About 15 minutes, with synthetic data: no health export, no clone, no Python code to edit.
 
 ### 1. Install
 
-```bash
-pip install quantified-self-mcp
-```
-
-### 2. Initialize (Try in 10 Seconds with Demo Data)
-
-Quantified Self MCP automatically creates and manages a local SQLite database (`health.db`). You can test it immediately with 60 days of realistic sample data, or import your personal health history:
+With [uv](https://docs.astral.sh/uv/getting-started/installation/), which installs into an isolated environment:
 
 ```bash
-# Instant demo mode (seeds 60 days of synthetic health data):
-quantified-self-init-db --demo
-
-# Or import your own wearable exports:
-quantified-self-init-db export.zip                 # Apple Health (.zip or export.xml)
-quantified-self-init-db hae.json --source health-auto-export # Health Auto Export JSON (iOS)
-quantified-self-init-db healthsave_export.csv --source healthsave # HealthSave CSV or JSON (iOS)
-quantified-self-init-db garmin_export.zip --source garmin    # Garmin Connect GDPR JSON / CSV
-quantified-self-init-db takeout-fitbit.zip --source fitbit   # Fitbit Google Takeout JSON / CSV
-quantified-self-init-db oura.json --source oura    # Oura Ring API (v2)
-quantified-self-init-db health_connect_export.json --source health-connect # Android Health Connect
-quantified-self-init-db takeout-fit.zip --source google-fit # Google Fit (Google Takeout)
-quantified-self-init-db whoop.json --source whoop  # WHOOP Developer API (v2, synthetic-tested)
-quantified-self-init-db your-health-data.csv       # CSV
+uv tool install quantified-self-mcp
 ```
+
+If the commands below are then "not found", run `uv tool update-shell` and open a new terminal. With pip instead
+(Python 3.10+), inside a virtual environment: `pip install quantified-self-mcp`.
+
+> The diagnostic output and `--print-config` used below need a release **newer than 0.12.1**. Until it is on
+> PyPI, install from `main`:
+> `uv tool install "quantified-self-mcp @ https://github.com/Thecimal/quantified-self-mcp/archive/refs/heads/main.zip"`
+
+### 2. Create a demo database
+
+```bash
+quantified-self-init-db --demo --db-path ~/quantified-self-demo.db
+```
+
+This writes 60 days of **synthetic** data to its own file. `--demo` refuses to write into a database that holds
+anything else.
+
+### 3. Verify
+
+```bash
+quantified-self-doctor --db-path ~/quantified-self-demo.db
+```
+
+Each line is `PASS`, `WARN` or `FAIL`, with a next step. Before step 2, a missing database is an expected `WARN`.
+
+### 4. Connect Claude Desktop
+
+```bash
+quantified-self-doctor --print-config --db-path ~/quantified-self-demo.db
+```
+
+In Claude Desktop, open **Settings → Developer → Edit Config** and paste the output. If the file already has
+`mcpServers`, add only the `quantified-self` entry inside it. Quit Claude Desktop completely and reopen it.
+File locations and troubleshooting: [Claude Desktop guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/claude-desktop.md).
+
+> Claude is a cloud model: tool results are sent to Anthropic. For local inference, see
+> [other clients](#other-clients).
+
+### 5. Ask five questions
+
+```text
+How has my sleep duration changed over the last 30 days?
+```
+```text
+What happened to my resting heart rate during the last month?
+```
+```text
+Which health metrics have the strongest and weakest data coverage over the last 60 days?
+```
+```text
+What patterns exist between my sleep duration and workout minutes?
+```
+```text
+Which changes in the last 14 days are statistically supported, and which are only suggestive?
+```
+
+[Getting started](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/getting-started.md) shows what each answer should contain and what it should not claim.
+
+### Before trusting an answer
+
+- **Demo data is synthetic.** It says nothing about your health.
+- **Missing observations can bias trends.** Check coverage and gaps before believing a change.
+- **Correlation does not establish causation.**
+- **Insufficient evidence is not evidence of no change.**
+- **HRV statistics differ.** SDNN and RMSSD are not interchangeable, and an unknown algorithm stays unknown.
+- **Coverage varies** by device and importer; most importers are tested only against synthetic fixtures.
+- **This is not a medical tool** and does not replace a clinician's interpretation.
+- **The model can misread results.** Where its narrative and the tool output disagree, go by the tool output.
+
+See also [known limitations](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/limitations.md).
+
+### Your own data
+
+Use a new database file, not the demo one, then point the configuration at it:
+
+```bash
+quantified-self-init-db export.zip --db-path ~/quantified-self.db   # Apple Health
+quantified-self-doctor --print-config --db-path ~/quantified-self.db
+```
+
+Other sources (Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV):
+[import guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md).
 
 > **Important:** **Upgrading to 0.12?** The database migrates to schema version 12 on first start. An unknown name in `HEALTH_PRIVATE_FIELDS` now stops the server instead of leaving that metric exposed. The HTTP transport refuses requests whose `Host` or `Origin` isn't trusted; see [Optional HTTP Transport](#optional-http-transport) (stdio is unaffected). **Coming from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`; re-run the import for each HRV source. Fitbit users: re-import once on 0.11.1 or later to fix nights that were counted twice.
 
-### 3. Verify Setup
+### Other clients
 
-Run the built-in diagnostic tool to verify Python dependencies, schema integrity, and database readiness:
-
-```bash
-quantified-self-doctor
-```
-
-### 4. Ask Your AI
-
-Open your MCP-connected assistant and ask questions in plain English:
-
-```text
-"How has my sleep and resting heart rate changed over the last 30 days?"
-"Why did my HRV drop last week?"
-"What patterns exist between my workout minutes and sleep quality?"
-"Which of my health metrics changed the most this month?"
-```
-
-### 5. Keep It Current Automatically (Optional)
-
-Skip re-exporting: sync Oura and receive Apple Health pushes, on a schedule (details in [Live Auto-Sync](#live-auto-sync)):
-
-```bash
-pip install 'quantified-self-mcp[sync]'
-quantified-self-sync connect oura                  # OAuth2 in the browser; tokens go to your OS keychain
-quantified-self-sync schedule install --every 6h   # launchd (macOS) or systemd --user (Linux)
-```
+* **Cursor:** paste the same JSON into `.cursor/mcp.json` ([Cursor guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/cursor.md)).
+* **Windsurf:** paste it into `mcp_config.json`.
+* **LM Studio (local model):** paste it into `mcp.json` ([LM Studio guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/lm-studio.md)).
+* **Ollama + Open WebUI (local model):** bridge with `mcpo` ([Open WebUI guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/open-webui.md)).
+* **More:** [Android Health Connect](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/clients/android-health-connect.md) · [automated Apple Health sync](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md)
 
 ---
 
@@ -362,6 +348,7 @@ Both are comma-separated, exact-match lists: hosts are hostnames or IP addresses
 
 Deep-dive documentation and technical specs:
 
+* **[Getting Started (15-minute walkthrough)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/getting-started.md)**
 * **[Complete Tool Catalog (20 Tools)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/tools.md)**
 * **[Data Import Guide (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV)](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md)** · [HRV measurement algorithms](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md#hrv-measurement-algorithm)
 * **[Fixtures & Real-Data Tests](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/fixtures.md)** · [Adapter Validation Guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adapter-validation.md) · [Known Limitations](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/limitations.md)
