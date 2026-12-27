@@ -89,6 +89,58 @@ def test_health_auto_export_conversions_and_workout_dedup(tmp_path):
     assert by_day["2026-03-03"]["workout_minutes"] == 25  # fallback apple_exercise_time
 
 
+def test_health_auto_export_heart_rate_is_persisted_with_provenance(tmp_path):
+    # Closes the documented compatibility gap: adapt_health_auto_export and importing.md both claim
+    # `heart_rate` support, but until now no test asserted an actual imported heart_rate value. See
+    # docs/compatibility.md's Evidence section.
+    payload = {
+        "data": {
+            "metrics": [
+                {
+                    "name": "heart_rate",
+                    "units": "count/min",
+                    "data": [
+                        {"qty": 88, "date": "2026-04-05 09:00:00 -0400", "source": "Apple Watch"},
+                        {"qty": 102, "date": "2026-04-05 15:00:00 -0400", "source": "Apple Watch"},
+                    ],
+                }
+            ]
+        }
+    }
+    p = tmp_path / "hae_heart_rate.json"
+    p.write_text(json.dumps(payload), encoding="utf-8")
+
+    res = adapt_health_auto_export(p)
+    assert res.skipped == 0
+    assert res.rows == [{"date": "2026-04-05", "heart_rate": 95}]  # mean of 88 and 102, rounded
+
+    hr_records = [r for r in res.canonical_records if r.metric == "heart_rate"]
+    assert len(hr_records) == 2
+    assert {r.value for r in hr_records} == {88, 102}
+    assert all(r.unit == "bpm" for r in hr_records)
+    assert all(r.timestamp.startswith("2026-04-05") for r in hr_records)
+    assert all(r.source == "Apple Watch" for r in hr_records)
+
+    db_path = tmp_path / "health.db"
+    init_health_db(p, db_path, replace=False, source="health-auto-export")
+    conn = sqlite3.connect(db_path)
+    try:
+        measurement_rows = conn.execute(
+            "SELECT value, unit, source, timestamp FROM measurements WHERE metric = 'heart_rate' ORDER BY timestamp"
+        ).fetchall()
+        assert measurement_rows == [
+            (88, "bpm", "Apple Watch", "2026-04-05T09:00:00"),
+            (102, "bpm", "Apple Watch", "2026-04-05T15:00:00"),
+        ]
+
+        daily = conn.execute(
+            "SELECT value, resolved_source FROM daily_metrics WHERE metric = 'heart_rate' AND date = '2026-04-05'"
+        ).fetchone()
+        assert daily == (95, "Apple Watch")
+    finally:
+        conn.close()
+
+
 def test_health_auto_export_end_to_end_init_db(tmp_path):
     db_path = tmp_path / "health.db"
     init_health_db(

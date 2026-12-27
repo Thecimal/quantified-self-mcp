@@ -15,6 +15,13 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
   longer scored as the final answer, and an invented step count for an empty window now fails grounding. Checks on
   synthetic data do not establish clinical safety or medical reliability.
 
+- **Health Auto Export `heart_rate` is now fixture-tested.** `docs/compatibility.md` previously marked this
+  cell 🧩 (implemented, documented, but asserted by no test — see the Unreleased entry below on the rewritten
+  compatibility doc). A new test,
+  `tests/test_health_auto_export_adapter.py::test_health_auto_export_heart_rate_is_persisted_with_provenance`,
+  imports a synthetic fixture through the real adapter and checks the value, `bpm` unit, timestamp and source
+  all the way through to the `measurements` table and the `daily_metrics` projection; the cell is now 🧪. No
+  implementation changes were needed — the gap was in test coverage only.
 - **Device model provenance (#99, phase 1).** Measurements have an optional `device_model` (schema migration 13),
   filled only from explicit export fields: Apple Health `device`, Health Connect `metadata.device.model` and Garmin
   activity `deviceName`. Existing rows stay `NULL`. A change between known models is disclosed in `data_health` and

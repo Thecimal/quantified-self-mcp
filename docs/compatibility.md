@@ -26,7 +26,7 @@ Columns: **AH** = Apple Health, **HC** = Health Connect, **GFit** = Google Fit, 
 | Steps (count)              | 🧪  | 🧪  | ❌    | 🧪   | 🧪   | 🔬[^steps]   | 🧪  | 🧪   | 🧪    | 🧪  |
 | Sleep (hours)               | 🧪  | 🧪  | 🧪    | 🧪   | 🧪   | 🔬[^sleep]   | 🧪  | 🧪   | 🧪    | 🧪  |
 | Resting HR (bpm)            | 🧪  | 🧪  | 🧪    | 🧪   | ❌   | 🔬[^rhr]     | 🧪  | 🧪   | 🧪    | 🧪  |
-| Heart rate (bpm)            | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🔬[^hr]      | 🧪  | 🧩   | 🧪    | 🧪  |
+| Heart rate (bpm)            | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🔬[^hr]      | 🧪  | 🧪   | 🧪    | 🧪  |
 | HRV (ms)                    | 🧪  | 🧪  | 🧪    | 🧪   | ❌   | 🧪           | 🧪  | 🧪   | 🧪    | 🧪  |
 | Weight (kg)                 | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🧪           | 🧪  | 🧪   | 🧪    | 🧪  |
 | Workouts (minutes)          | 🧪  | 🧪  | 🧪    | 🧪   | 🧪   | 🔬[^workout] | 🧪  | 🧪   | 🧪    | 🧪  |
@@ -64,10 +64,6 @@ Each 🔬 and 🧩 call above, and the exact-value fixture assertions behind the
   - **Not covered by PMData:** weight and HRV. Fitbit's weight (`weight_kg`) and HRV (`hrv_ms`) are fixture-tested
     only (`tests/test_fitbit_adapter.py`), same tier as every other provider — do not read the 🔬 row label as
     covering every Fitbit cell.
-- **Health Auto Export heart_rate (🧩):** `import_adapters.adapt_health_auto_export` and
-  [importing.md](importing.md#9-health-auto-export-json---source-health-auto-export) both say `heart_rate` is
-  supported, but no test in `tests/test_health_auto_export_adapter.py` or `tests/test_hrv_algorithm_provenance.py`
-  asserts a `heart_rate` value for this adapter. Add one before relying on it.
 - **Apple Health, Health Connect (every 🧪 cell in their columns):**
   `tests/test_apple_health_canonical.py::test_daily_aggregates_are_unchanged_for_a_representative_export` and
   `tests/test_health_connect_canonical.py::test_daily_aggregates_are_unchanged_for_a_representative_export` each
@@ -83,9 +79,10 @@ Each 🔬 and 🧩 call above, and the exact-value fixture assertions behind the
 - **Garmin:** `tests/test_garmin_adapter.py::test_garmin_gdpr_zip_and_activities_csv` asserts all seven metrics
   from one synthetic GDPR-shaped export; `sample_data/garmin_sample.json` covers the JSON-only path
   (`test_garmin_sample_fixture_parses_cleanly`, `test_garmin_end_to_end_init_db`).
-- **Health Auto Export (other metrics):** `tests/test_health_auto_export_adapter.py::test_health_auto_export_sample_fixture`
-  (steps, sleep, resting HR, workouts, HRV) and `::test_health_auto_export_conversions_and_workout_dedup`
-  (weight, water).
+- **Health Auto Export:** `tests/test_health_auto_export_adapter.py::test_health_auto_export_sample_fixture`
+  (steps, sleep, resting HR, workouts, HRV), `::test_health_auto_export_conversions_and_workout_dedup`
+  (weight, water), and `::test_health_auto_export_heart_rate_is_persisted_with_provenance` (heart rate: value,
+  unit, timestamp and source through the adapter, the `measurements` table and the `daily_metrics` projection).
 - **HealthSave:** `tests/test_healthsave_adapter.py::test_healthsave_csv_sample_keeps_day_totals_and_prefers_workouts`
   asserts all eight metrics it supports from one fixture (`sample_data/healthsave_sample.csv`).
 - **CSV:** `tests/test_init_db.py::test_read_csv_recognizes_each_documented_alias` parametrizes over every
