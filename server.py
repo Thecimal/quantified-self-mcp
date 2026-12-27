@@ -104,6 +104,7 @@ from logic import (
     daily_metrics_wide,
     db_error_types,
     default_data_dir,
+    device_day_attribution,
     ensure_schema,
     parse_date,
     projected_source_summary,
@@ -129,6 +130,7 @@ from qs_evidence import (
     assess_correlation,
     assess_trend,
     assess_window_comparison,
+    cap_filtered,
     combine_decisions,
 )
 from schemas import (
@@ -145,6 +147,7 @@ from schemas import (
     DataHealth,
     DateRange,
     DetectAnomaliesResult,
+    DeviceFilter,
     Evidence,
     ExplainMetricChangeResult,
     GetBaselineResult,
@@ -676,6 +679,7 @@ def _data_health(
     evidence: Evidence | Sequence[Evidence],
     decision: ClaimDecision | None = None,
     metric: str | Sequence[str] | None = None,
+    source_summaries: list[dict] | None = None,
 ) -> DataHealth:
     """Data-quality state behind one analytical result (see data_health.py): each window's evidence combined
     with the dataset-level status, and the weakest window reported when a result rests on several. If the
@@ -699,7 +703,9 @@ def _data_health(
     try:
         with _readonly_connection(HEALTH_DB_PATH) as conn:
             dataset = compute_data_status(conn, date_type.today(), exclude_metrics=PRIVATE_FIELDS)
-            if names is not None:
+            if source_summaries is not None:
+                summaries = source_summaries
+            elif names is not None:
                 summaries = [
                     projected_source_summary(
                         conn, name, date_type.fromisoformat(e.requested_start), date_type.fromisoformat(e.requested_end)
@@ -952,7 +958,9 @@ def get_metric_history(
         open_world_hint=False,
     )
 )
-def get_baseline(metric: str, start_date: str | None = None, end_date: str | None = None) -> GetBaselineResult:
+def get_baseline(
+    metric: str, start_date: str | None = None, end_date: str | None = None, device_model: str | None = None
+) -> GetBaselineResult:
     """
     Compute "what's normal" for one metric over a window: mean, median, and
     standard deviation. The number every other analytics tool below measures
@@ -981,33 +989,73 @@ def get_baseline(metric: str, start_date: str | None = None, end_date: str | Non
         start_date: First day to include, YYYY-MM-DD. Defaults to 90 days
             before end_date.
         end_date: Last day to include, YYYY-MM-DD. Defaults to today.
+        device_model: Exact device_model as shown by read_measurements
+            (e.g. "Watch6,2"). Uses only days whose value rests entirely on
+            that model; see `device_filter` for what was excluded. This does
+            not establish sensor accuracy. Omit for all devices.
     """
     try:
         start, end = resolve_range(start_date, end_date, default_days=90)
     except ValueError as exc:
         raise _tool_error(ERR_INVALID_RANGE, str(exc)) from exc
+    if device_model is not None and not device_model.strip():
+        raise _tool_error(ERR_INVALID_FIELD, "device_model must be a non-empty model identifier, or omitted.")
     algorithm = _hrv_algorithm_for(metric, [(start, end)])
     series = _fetch_metric_series(metric, start, end)
+    device_filter = None
+    summaries = None
+    if device_model is not None:
+        unfiltered = series
+        # _fetch_metric_series has already refused unknown and private metrics.
+        try:
+            with _readonly_connection(HEALTH_DB_PATH) as conn:
+                found = device_day_attribution(conn, metric, start, end, device_model.strip())
+                eligible = found.pop("eligible_days")
+                summaries = [projected_source_summary(conn, metric, start, end, eligible)]
+        except db_error_types() as exc:
+            _raise_db_error(exc)
+        series = [p for p in unfiltered if p.day.isoformat() in eligible]
+        if algorithm is not None and not series:
+            algorithm = None
+        device_filter = DeviceFilter(
+            device_model=device_model.strip(),
+            eligible_days=len(series),
+            note=(
+                "Only days resting entirely on this device model are used. This is not sensor validation "
+                "or cross-device calibration."
+                if series
+                else "No day in this range rests entirely on this device model, so no device-specific baseline "
+                "was computed."
+            ),
+            **found,
+        )
     stats = _baseline_stats(series)
     evidence = Evidence(**build_evidence(series, start, end))
     (provenance,) = _provenance_for([(metric, start, end)])
+    covariates = _fetch_covariates(start, end)
     assessment = assess_baseline(
         metric,
         series,
         start,
         end,
         effect=stats.model_dump(),
-        provenance=provenance,
-        covariates=_fetch_covariates(start, end),
+        provenance=SourceSummary.from_mapping(summaries[0]) if summaries else provenance,
+        covariates=covariates,
     )
+    if summaries:
+        assessment = cap_filtered(
+            assessment,
+            assess_baseline(metric, unfiltered, start, end, provenance=provenance, covariates=covariates),
+        )
     return GetBaselineResult(
+        device_filter=device_filter,
         metric=metric,
         hrv_algorithm=algorithm,
         range=DateRange(start_date=start.isoformat(), end_date=end.isoformat()),
         baseline=stats,
         claim=_claim_evidence(assessment, evidence),
         evidence=evidence,
-        data_health=_data_health(evidence, assessment.decision, metric=metric),
+        data_health=_data_health(evidence, assessment.decision, metric=metric, source_summaries=summaries),
     )
 
 

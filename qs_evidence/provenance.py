@@ -26,6 +26,7 @@ SOURCE_CHANGED_BETWEEN = "source_changed_between_windows"
 DEVICE_CHANGED_WITHIN = "device_model_changed_within_window"
 DEVICE_CHANGED_BETWEEN = "device_model_changed_between_windows"
 UNAVAILABLE = "provenance_unavailable"
+DEVICE_FILTER_NO_UPGRADE = "device_filter_does_not_raise_evidence_tier"
 
 
 @dataclass(frozen=True)

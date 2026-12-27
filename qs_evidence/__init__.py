@@ -5,6 +5,7 @@ from .assess import (
     assess_correlation,
     assess_trend,
     assess_window_comparison,
+    cap_filtered,
 )
 from .missingness import evaluate_missingness
 from .models import ClaimDecision, ClaimTier, Dimension, DimensionResult, EvidenceProfile, Status
@@ -34,6 +35,7 @@ __all__ = [
     "Assessment",
     "assess_anomaly",
     "assess_baseline",
+    "cap_filtered",
     "assess_correlation",
     "assess_trend",
     "assess_window_comparison",

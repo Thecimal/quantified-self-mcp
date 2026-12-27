@@ -104,8 +104,24 @@ re-running an import of an export that states a model fills it in (reported as u
 Different devices may not be interchangeable: sensors, sampling and vendor processing differ, so a change of device
 can look like a change in you. When known models differ inside a window or between compared windows,
 `data_health` reports `MIXED_SOURCES` with `device_model_changed_within_window` or
-`device_model_changed_between_windows`, and the claim is capped. This is disclosure only: values are not corrected,
-and baselines are not split by device. A missing model is not evidence of the same device or a different one.
+`device_model_changed_between_windows`, and the claim is capped. Values are never corrected or calibrated across
+devices. A missing model is not evidence of the same device or a different one.
+
+### Device-specific baselines
+
+By default `get_baseline` uses every day in the window, whichever device produced it. With `device_model` set to an
+exact stored value (for example `Watch6,2`), it uses only the days whose daily value rests entirely on that model.
+The value is the same one the normal projection produced, so source priority, deduplication and aggregation are
+unchanged. Trends, comparisons, anomalies and correlations have no device filter.
+
+A day is excluded whole when any observation behind its value has an unknown model or another model, or when source
+priority picked a source that is not this model. Nothing is re-averaged, so a device's data can go unused on days it
+overlaps another. `device_filter` reports the eligible days and observations and what was excluded.
+
+A filtered claim is never ranked above the unfiltered claim for the same window
+(`device_filter_does_not_raise_evidence_tier`). Selecting one model says nothing about whether its sensor is
+accurate, and two units of the same model cannot be told apart. For `hrv_ms`, the algorithm check still covers every
+observation in the window, so a mix of algorithms is refused even if the selected model uses only one.
 Validation of a device across a population does not establish how accurate it is for one person, and nothing here
 claims any device is accurate. See [Issue #99](https://github.com/Thecimal/quantified-self-mcp/issues/99).
 

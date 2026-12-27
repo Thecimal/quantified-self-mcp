@@ -9,6 +9,10 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ### Added
 
+- **Device-specific baselines (#99).** `get_baseline` accepts an optional `device_model`. Only days resting entirely
+  on that model are used, taken unchanged from the daily projection; unknown-device and mixed days are excluded and
+  counted in `device_filter`. A filtered claim never outranks the unfiltered one. Without the argument, results are
+  unchanged. This is not sensor validation or cross-device calibration.
 - **Strict final-answer checks in the live agent eval.** `python -m eval.agent --model <id> --strict` exits 1 when a
   scenario with an `answer` spec fails or is not scored. Traces, `scenarios.jsonl` and `summary.json` now report
   `PASS`, `FAIL` or `NOT_SCORED` per answer. Two false passes are fixed: text from a loop that never finished is no

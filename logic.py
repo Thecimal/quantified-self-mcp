@@ -1883,7 +1883,48 @@ def daily_hrv_algorithms(conn: sqlite3.Connection, start: date, end: date) -> di
     }
 
 
-def projected_source_summary(conn: sqlite3.Connection, metric: str, start: date, end: date) -> dict[str, Any]:
+def device_day_attribution(
+    conn: sqlite3.Connection, metric: str, start: date, end: date, device_model: str
+) -> dict[str, Any]:
+    """Which projected days of `metric` in [start, end] are explicitly attributable to `device_model`. Read-only.
+
+    A day is eligible only when every observation behind its daily_metrics value (the resolved source and, for
+    hrv_ms, statistic) states exactly that model, so the value is the projection's own: nothing is re-aggregated
+    and source priority is never overridden. A day resting on any unknown-device observation, or on another
+    model, is excluded whole, since splitting it would mean a partial sum or a different average.
+    `not_selected_days` counts excluded days where the model has observations that the projection did not use."""
+    window = (metric, start.isoformat(), end.isoformat())
+    used: dict[str, list[tuple[str | None, int]]] = {}
+    for day, model, count in conn.execute(
+        "SELECT d.date, m.device_model, COUNT(*) FROM daily_metrics d CROSS JOIN measurements m "
+        "ON m.metric = d.metric AND date(m.timestamp) = d.date AND m.source IS d.resolved_source "
+        "AND (d.hrv_algorithm IS NULL OR d.hrv_algorithm = 'unknown' OR m.hrv_algorithm = d.hrv_algorithm) "
+        "WHERE d.metric = ? AND d.date >= ? AND d.date <= ? GROUP BY d.date, m.device_model",
+        window,
+    ):
+        used.setdefault(day, []).append((model, count))
+    eligible = {day: rows[0][1] for day, rows in used.items() if [m for m, _ in rows] == [device_model]}
+    unknown = {day for day, rows in used.items() if any(m is None for m, _ in rows)}
+    observed = {
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT date(timestamp) FROM measurements "
+            "WHERE metric = ? AND date(timestamp) >= ? AND date(timestamp) <= ? AND device_model = ?",
+            (*window, device_model),
+        )
+    }
+    return {
+        "eligible_days": set(eligible),
+        "eligible_observations": sum(eligible.values()),
+        "excluded_unknown_device_days": len(unknown),
+        "excluded_other_device_days": len(used) - len(eligible) - len(unknown),
+        "not_selected_days": len(observed - set(eligible)),
+    }
+
+
+def projected_source_summary(
+    conn: sqlite3.Connection, metric: str, start: date, end: date, days: set[str] | None = None
+) -> dict[str, Any]:
     """Which sources the daily_metrics projection used for `metric` over [start, end], read from the
     projection itself: `sources` is the sorted distinct resolved_source (None shown as "(unattributed)"),
     and `unranked_conflict_days` counts days where several sources had data and none was ranked in
@@ -1893,10 +1934,14 @@ def projected_source_summary(conn: sqlite3.Connection, metric: str, start: date,
     When any observation behind those values states a device model, the summary also has `device_models` (the
     sorted distinct known models) and `unknown_device_days` (days resting at least partly on an observation
     with no stated model). Only the resolved source's observations are read. Read-only."""
-    rows = conn.execute(
-        "SELECT resolved_source, resolution FROM daily_metrics WHERE metric = ? AND date >= ? AND date <= ?",
-        (metric, start.isoformat(), end.isoformat()),
-    ).fetchall()
+    rows = [
+        row[1:]
+        for row in conn.execute(
+            "SELECT date, resolved_source, resolution FROM daily_metrics WHERE metric = ? AND date >= ? AND date <= ?",
+            (metric, start.isoformat(), end.isoformat()),
+        )
+        if days is None or row[0] in days
+    ]
     sources = sorted({row[0] if row[0] is not None else "(unattributed)" for row in rows})
     summary: dict[str, Any] = {
         "sources": sources,
@@ -1909,6 +1954,8 @@ def projected_source_summary(conn: sqlite3.Connection, metric: str, start: date,
         "WHERE d.metric = ? AND d.date >= ? AND d.date <= ?",
         (metric, start.isoformat(), end.isoformat()),
     ).fetchall()
+    if days is not None:
+        device_rows = [row for row in device_rows if row[0] in days]
     models = sorted({model for _day, model in device_rows if model is not None})
     if models:
         summary["device_models"] = models

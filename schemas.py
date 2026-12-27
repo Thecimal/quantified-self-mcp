@@ -334,11 +334,30 @@ class BaselineStats(BaseModel):
     n: int
 
 
+class DeviceFilter(BaseModel):
+    """What a device_model argument selected, and what it left out. Days are excluded whole, never re-averaged."""
+
+    device_model: str
+    eligible_days: int = Field(description="Daily values the baseline is computed from.")
+    eligible_observations: int = Field(description="Raw observations behind those daily values.")
+    excluded_unknown_device_days: int = Field(description="Days resting partly or wholly on an unknown device.")
+    excluded_other_device_days: int = Field(description="Days resting on another model or a mix of known models.")
+    not_selected_days: int = Field(
+        description="Days where this model has observations that are not used (source priority or a mixed day)."
+    )
+    note: str
+
+
 class GetBaselineResult(BaseModel):
     metric: str
     hrv_algorithm: str | None = Field(default=None, description=HRV_ALGORITHM_DESCRIPTION)
     range: DateRange
     baseline: BaselineStats
+    device_filter: DeviceFilter | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Present only when device_model was given.",
+    )
     claim: ClaimEvidence = Field(
         description='Evidence and decision for the "what\'s normal" claim; read claim.decision before reporting it.'
     )

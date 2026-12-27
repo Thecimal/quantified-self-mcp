@@ -19,9 +19,9 @@ from functools import lru_cache
 from typing import Any
 
 from .missingness import evaluate_missingness
-from .models import ClaimDecision, Dimension, DimensionResult, EvidenceProfile, Status
+from .models import TIER_RANK, ClaimDecision, Dimension, DimensionResult, EvidenceProfile, Status
 from .practical import evaluate_period_difference, evaluate_trend_magnitude
-from .provenance import SourceSummary, evaluate_provenance
+from .provenance import DEVICE_FILTER_NO_UPGRADE, SourceSummary, evaluate_provenance
 from .registry import AnalysisSpec, load_registry
 from .resolver import resolve
 from .sample import (
@@ -313,3 +313,23 @@ def assess_baseline(
             Dimension.PROVENANCE: evaluate_provenance({"window": provenance}),
         },
     )
+
+
+def cap_filtered(filtered: Assessment, unfiltered: Assessment) -> Assessment:
+    """Keep a device-filtered claim from outranking the same claim without the filter. The cap is recorded in
+    the provenance dimension and re-resolved, so the decision still follows from its profile."""
+    if TIER_RANK[filtered.decision.tier] <= TIER_RANK[unfiltered.decision.tier]:
+        return filtered
+    dims = []
+    for dim in filtered.profile.dimensions:
+        if dim.dimension == Dimension.PROVENANCE:
+            dim = dim.model_copy(
+                update={
+                    "status": Status.WEAK,
+                    "reason_codes": [*dim.reason_codes, DEVICE_FILTER_NO_UPGRADE],
+                    "details": {**dim.details, "unfiltered_limiting_factors": unfiltered.decision.limiting_factors},
+                }
+            )
+        dims.append(dim)
+    profile = filtered.profile.model_copy(update={"dimensions": dims})
+    return Assessment(profile=profile, decision=resolve(profile, _registry()[profile.analysis]))

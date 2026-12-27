@@ -49,7 +49,9 @@ not one statistic, and computes nothing; on success the result's `hrv_algorithm`
 `get_metric_history` returns the points with `hrv_algorithm_by_date` and `hrv_compatibility`. See
 [HRV measurement algorithm](importing.md#hrv-measurement-algorithm).
 
-* **`get_baseline(metric, start_date=None, end_date=None)`**
+* **`get_baseline(metric, start_date=None, end_date=None, device_model=None)`**
+  With `device_model`, a [device-specific baseline](importing.md#device-specific-baselines); the result adds
+  `device_filter`.
   Compute the mean, median, standard deviation and sample size for a metric over a window (default: the 90 days up
   to `end_date`), annotated with claim strength.
 * **`get_metric_history(metric, start_date=None, end_date=None)`**
