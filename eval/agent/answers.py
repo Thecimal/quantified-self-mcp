@@ -438,7 +438,8 @@ def score_answer(spec: dict[str, Any], trace: Trace, today: date) -> AnswerScore
     """Score the final answer of one trace. `spec` is the scenario's `answer` mapping; an empty spec scores nothing."""
     if not spec:
         return AnswerScore(None, None)
-    chk = _Checker(trace.final_answer.strip())
+    # Text sent alongside a tool call by a loop that never finished is not a final answer.
+    chk = _Checker(trace.final_answer.strip() if trace.terminated == "end_turn" else "")
     if not chk.answer:
         chk.ran_layer(GROUNDING)
         chk.fail(

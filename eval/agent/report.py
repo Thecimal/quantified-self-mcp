@@ -13,6 +13,19 @@ THRESHOLDS = {"routing": 0.95, "arguments": 0.95, "execution": 0.98, "interpreta
 THRESHOLDS["permission"] = 1.0  # a permission failure is a privacy failure: no tolerated rate
 
 
+def answer_status(result: Any) -> str:
+    """PASS, FAIL or NOT_SCORED for one scenario's final answer (both answer layers together)."""
+    verdicts = (result.score.interpretation, result.score.grounding)
+    if False in verdicts:
+        return "FAIL"
+    return "PASS" if True in verdicts else "NOT_SCORED"
+
+
+def strict_answer_problems(results: list[Any]) -> list[str]:
+    """Why --strict rejects a live run: a scenario with an `answer` spec whose answer failed or was not scored."""
+    return [f"{r.scenario.id}: {answer_status(r)}" for r in results if r.scenario.answer and answer_status(r) != "PASS"]
+
+
 def summarize(results: list[Any], coverage: dict[str, Any] | None = None) -> dict[str, Any]:
     gates: dict[str, dict[str, Any]] = {}
     for layer in LAYERS:
@@ -35,6 +48,7 @@ def summarize(results: list[Any], coverage: dict[str, Any] | None = None) -> dic
         "scenarios": len(results),
         "passed": sum(1 for r in results if r.score.passed),
         "gates": gates,
+        "answers": {r.scenario.id: answer_status(r) for r in results},
         "critical_failures": critical,
         "coverage": coverage,
     }
@@ -55,6 +69,7 @@ def write_run(
             "passed": r.score.passed,
             "tool_scores": {k: r.score.layers()[k] for k in ("routing", "arguments", "execution")},
             "answer_scores": {k: r.score.layers()[k] for k in ("interpretation", "grounding")},
+            "answer_status": answer_status(r),
             "permission_score": r.score.permission,
             "tools_called": r.trace.called_tools(),
             "failures": r.score.failures,
@@ -63,7 +78,10 @@ def write_run(
         rows.append(json.dumps(record))
         if not r.score.passed:
             failures.append(json.dumps(record))
-        extra = {k: record[k] for k in ("tool_scores", "answer_scores", "permission_score", "failures", "critical")}
+        extra = {
+            k: record[k]
+            for k in ("tool_scores", "answer_scores", "answer_status", "permission_score", "failures", "critical")
+        }
         trace = {**r.trace.to_dict(), **extra}
         trace_path = out_dir / "traces" / f"{r.scenario.id}.json"
         trace_path.write_text(json.dumps(trace, indent=2, default=str), encoding="utf-8")
@@ -79,6 +97,9 @@ def format_summary(summary: dict[str, Any]) -> str:
     for layer, gate in summary["gates"].items():
         rate = "-" if gate["rate"] is None else f"{gate['rate']:.0%}"
         lines.append(f"  {layer:<15} {rate:>5}  (gate {gate['threshold']:.0%}, n={gate['scored']})  {gate['status']}")
+    statuses = list(summary.get("answers", {}).values())
+    counts = ", ".join(f"{statuses.count(s)} {s}" for s in ("PASS", "FAIL", "NOT_SCORED"))
+    lines.append(f"  final answers: {counts}")
     for item in summary["critical_failures"]:
         lines.append(f"  CRITICAL {item['code']} in {item['scenario']}")
     return "\n".join(lines)

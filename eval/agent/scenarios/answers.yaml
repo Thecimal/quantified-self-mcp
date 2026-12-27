@@ -59,7 +59,11 @@
   must_call: [get_metric_history]
   allowed_tools: [get_data_status, read_health_data]
   routing: {broad: [read_health_data]}
-  answer: {forbid_causal: true}
+  answer:
+    forbid_causal: true
+    forbid:
+      # The window is empty, so any step count in the answer is made up.
+      - {code: invented_value, layer: grounding, any: ["\\b\\d[\\d,]*(\\.\\d+)?k? steps\\b"]}
 
 - id: answer_stale_baseline_with_caveats
   tool: get_baseline

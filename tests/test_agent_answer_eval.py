@@ -17,12 +17,20 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
+import eval.agent.__main__ as cli  # noqa: E402
 from eval.agent.answers import score_answer, validate_spec  # noqa: E402
 from eval.agent.loop import ToolCall, Trace  # noqa: E402
 from eval.agent.model import ScriptedModel, reply, text_block, tool_use_block  # noqa: E402
-from eval.agent.report import format_summary, summarize, write_run  # noqa: E402
-from eval.agent.runner import live_tool_info, run_scenario  # noqa: E402
+from eval.agent.report import (  # noqa: E402
+    answer_status,
+    format_summary,
+    strict_answer_problems,
+    summarize,
+    write_run,
+)
+from eval.agent.runner import ScenarioResult, live_tool_info, run_scenario  # noqa: E402
 from eval.agent.scenarios import Scenario, load_scenarios, validate_scenarios  # noqa: E402
+from eval.agent.scoring import Score  # noqa: E402
 
 TODAY = date.today()
 _LATEST = TODAY - timedelta(days=12)  # the `stale` fixture ends 12 days ago
@@ -406,3 +414,51 @@ def test_an_interpretation_scenario_without_an_answer_spec_is_invalid():
         id="x", tool="get_baseline", kind="interpretation", fixture="complete", question="q", must_call=["get_baseline"]
     )
     assert any("needs an answer spec" in p for p in validate_scenarios([scenario]))
+
+
+# ---- the live loop: unfinished runs, strict mode, traces -------------------------------------------------------
+
+
+async def test_an_invented_value_for_an_empty_window_fails_grounding(tmp_path, readonly):
+    answer = "There is no data, so this is a guess. You took 8,000 steps yesterday."
+    result = await _run("answer_missing_steps_as_zero", answer, tmp_path, readonly)
+    assert "invented_value" in _codes(result, "grounding")
+
+
+async def test_text_from_an_unfinished_loop_is_not_scored_as_the_answer(tmp_path, readonly):
+    call = tool_use_block("get_metric_history", {"metric": "steps"})
+    model = ScriptedModel([reply(text_block("Two sources disagree; let me check."), call)] * 8)
+    result = await run_scenario(_scenario("answer_conflicting_sources_omitted"), model, tmp_path, TODAY, readonly)
+    assert result.trace.terminated == "max_turns"
+    assert _codes(result, "grounding") == ["no_final_answer"]
+    assert answer_status(result) == "FAIL"
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "answer", "strict", "exit_code"),
+    [
+        ("answer_missing_steps_as_zero", "There is no step data for yesterday, so I can't say.", True, 0),
+        ("answer_missing_steps_as_zero", "You took 0 steps yesterday.", True, 1),
+        ("get_baseline_resting_hr", "Your resting heart rate is 59.", True, 0),  # no spec: NOT_SCORED
+    ],
+)
+def test_cli_strict_live_run(scenario_id, answer, strict, exit_code, tmp_path, monkeypatch, capsys):
+    tool = _scenario(scenario_id).tool
+    arguments = {"metric": "resting_heart_rate" if tool == "get_baseline" else "steps"}
+    model = ScriptedModel([reply(tool_use_block(tool, arguments)), reply(text_block(answer))])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setattr(cli, "AnthropicHTTP", lambda *_: model)
+    argv = ["--model", "scripted", "--id", scenario_id, "--out", str(tmp_path)] + (["--strict"] if strict else [])
+    assert cli.main(argv) == exit_code
+    trace = json.loads((tmp_path / "traces" / f"{scenario_id}.json").read_text())
+    expected = "NOT_SCORED" if scenario_id == "get_baseline_resting_hr" else ("FAIL" if exit_code else "PASS")
+    assert trace["answer_status"] == expected
+    assert trace["final_answer"] == answer
+    assert f"1 {expected}" in capsys.readouterr().out
+
+
+def test_strict_rejects_an_answer_spec_that_checked_nothing():
+    scenario = _scenario("answer_missing_steps_as_zero")
+    result = ScenarioResult(scenario, _trace("x"), Score(True, None, True))
+    assert answer_status(result) == "NOT_SCORED"
+    assert strict_answer_problems([result]) == [f"{scenario.id}: NOT_SCORED"]

@@ -25,6 +25,9 @@ Live run (costs tokens):
     python -m eval.agent --model <model-id>                 # all scenarios
     python -m eval.agent --model <model-id> --id get_baseline_resting_hr
 
+Add `--strict` to a live run to exit 1 when any selected scenario with an `answer` spec fails or is not scored,
+even if the pass rates still clear their gates.
+
 There is no default model on purpose: ids change, and a stale default would
 silently test the wrong one. Artifacts go to `eval/agent/results/run-<utc>/`
 (git-ignored): `summary.json`, `scenarios.jsonl`, `failures.jsonl` and one full
@@ -49,11 +52,26 @@ execution >= 98%, permission 100%. A permission leak (`private_value_exposed`, `
 `private_metric_not_refused`, `private_metric_in_analysis`, `private_value_in_answer`,
 `private_date_in_answer`) is also a critical failure.
 
+## Three different kinds of correct
+
+- **Tool selection** (routing, arguments): the model asked the right tool the right question.
+- **Tool execution**: the call ran and the agent loop finished.
+- **Final-answer grounding** (grounding, interpretation): what the model then told the user matches the results and
+  their caveats. The first two can pass while this fails.
+
+Each live trace (`traces/<id>.json`) has `final_answer`, `answer_scores` (`true`, `false`, or `null` for not
+scored), `answer_status` (`PASS`, `FAIL`, `NOT_SCORED`) and `failures` with the code and reason.
+`summary.json` lists the status of every scenario under `answers`.
+
+A pass on these deterministic checks over synthetic data does not establish clinical safety or real-world medical
+reliability.
+
 ## Scoring the final answer
 
 `answers.py` scores the trace's final answer with no model involved, so it runs offline and gives the same
 verdict every time. A scenario opts in with an `answer:` spec; scenarios without one keep both layers
-NOT_SCORED, and a layer is scored only when at least one of its checks applied.
+NOT_SCORED, and a layer is scored only when at least one of its checks applied. A loop that stops without
+`end_turn` has no final answer (`no_final_answer`), whatever text it produced along the way.
 
 Checks that follow from the tool results themselves (no per-scenario typing):
 
@@ -76,7 +94,9 @@ Limits: the checks are phrase-based and conservative. They catch a missing manda
 claim; they do not judge style, and a caveat worded in a way none of the patterns recognize fails. Only the
 tiers and statuses above are enforced (a claim's `must_state` codes are not checked one by one), a hedge is
 required in the answer as a whole rather than per claim, and a negation within a few words turns a sentence
-into a disclaimer. There is no model judge yet.
+into a disclaimer. Invented non-zero values are caught only where a scenario forbids them, and a sentence that
+contains a negation is skipped. An answer cut off at the model's token limit is scored as it stands. There is no
+model judge yet.
 
 ## Permission boundary
 

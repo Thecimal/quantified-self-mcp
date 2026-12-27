@@ -9,6 +9,12 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ### Added
 
+- **Strict final-answer checks in the live agent eval.** `python -m eval.agent --model <id> --strict` exits 1 when a
+  scenario with an `answer` spec fails or is not scored. Traces, `scenarios.jsonl` and `summary.json` now report
+  `PASS`, `FAIL` or `NOT_SCORED` per answer. Two false passes are fixed: text from a loop that never finished is no
+  longer scored as the final answer, and an invented step count for an empty window now fails grounding. Checks on
+  synthetic data do not establish clinical safety or medical reliability.
+
 - **Device model provenance (#99, phase 1).** Measurements have an optional `device_model` (schema migration 13),
   filled only from explicit export fields: Apple Health `device`, Health Connect `metadata.device.model` and Garmin
   activity `deviceName`. Existing rows stay `NULL`. A change between known models is disclosed in `data_health` and

@@ -18,6 +18,7 @@ from fastmcp import Client
 from eval.agent.fixtures import FIXTURES, REPO_ROOT, build_fixture
 from eval.agent.loop import Trace, run_agent
 from eval.agent.model import ModelClient
+from eval.agent.report import answer_status
 from eval.agent.routing import ROUTING_EVAL_VERSION
 from eval.agent.scenarios import Scenario, resolve
 from eval.agent.scoring import Score, score_trace
@@ -101,5 +102,6 @@ async def run_all(
         result = await run_scenario(scenario, model, work_dir, today, readonly)
         results.append(result)
         verdict = "PASS" if result.score.passed else "FAIL"
-        progress(f"[{verdict}] {scenario.id}: {result.trace.called_tools() or '(no tools)'}")
+        tools = result.trace.called_tools() or "(no tools)"
+        progress(f"[{verdict}] {scenario.id}: {tools} answer={answer_status(result)}")
     return results
