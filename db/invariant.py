@@ -12,6 +12,10 @@ from . import aggregation
 _SCHEMA_PATH = Path(__file__).parent / "schema.sql"
 
 
+class ProjectionRecoveryError(sqlite3.DatabaseError):
+    """daily_metrics disagrees with measurements and could not be rebuilt. The message carries no data."""
+
+
 # Columns the projection SQL and triggers read that a table created by an older release lacks. Added here,
 # guarded, rather than only in a numbered migration, because migrations 7, 8 and 10 rebuild the projection
 # with the current SQL before migration 11 runs.
@@ -107,18 +111,58 @@ def repair(conn: sqlite3.Connection) -> dict:
     unchanged measurements yields identical rows (aggregated_at aside).
     Returns verify() after rebuilding so callers can confirm the invariant
     now holds."""
-    delete_sql, insert_sql = aggregation.generate_repair_statements()
     if conn.in_transaction:
         conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     try:
-        conn.execute(delete_sql)
-        conn.execute(insert_sql)
+        _rebuild(conn)
         conn.commit()
     except Exception:
         conn.rollback()
         raise
     return verify(conn)
+
+
+def _rebuild(conn: sqlite3.Connection) -> None:
+    """Replace the projection inside the caller's transaction."""
+    delete_sql, insert_sql = aggregation.generate_repair_statements()
+    conn.execute(delete_sql)
+    conn.execute(insert_sql)
+
+
+def needs_recovery(conn: sqlite3.Connection) -> bool:
+    """Read-only. True if a row of daily_metrics is missing, stale or orphaned for a metric that has an
+    aggregation rule. Metrics without a rule are ignored: a rebuild leaves their rows alone, so counting them
+    would rebuild on every start and never succeed."""
+    known = {row[0] for row in conn.execute("SELECT metric FROM aggregation_rules")}
+    return any(issue["metric"] in known and issue["issue"] != "unsupported_metric" for issue in verify(conn)["issues"])
+
+
+def recover(conn: sqlite3.Connection) -> bool:
+    """Rebuild daily_metrics only if needs_recovery(), as one transaction that holds SQLite's write lock from
+    the check to the commit. The result is verified before it is committed, so other connections see either
+    the old projection or a consistent new one. Returns True if it rebuilt. On any failure nothing changes and
+    ProjectionRecoveryError is raised."""
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        stale = needs_recovery(conn)
+        if stale:
+            _rebuild(conn)
+            if needs_recovery(conn):
+                raise ProjectionRecoveryError("still inconsistent after the rebuild")
+        conn.commit()
+    except Exception as exc:
+        conn.rollback()
+        # Only the exception class: a driver message is not guaranteed to be free of paths or values.
+        raise ProjectionRecoveryError(
+            "daily_metrics does not match measurements and could not be rebuilt "
+            f"({type(exc).__name__}). Nothing was changed. Close other programs using the database, check "
+            "free disk space and file permissions, then start again."
+        ) from None
+    except BaseException:
+        conn.rollback()
+        raise
+    return stale
 
 
 def normalize_hrv_algorithm(metric: str, algorithm: Any) -> str | None:

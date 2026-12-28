@@ -7,6 +7,15 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `daily_metrics` projection left behind by an interrupted write is now rebuilt (SEC-002).** Initialization
+  (server start-up, imports, sync) checks it against `measurements` and rebuilds it in one transaction only if
+  they differ; if that fails, nothing changes and initialization stops with an error. Read tools never repair. A
+  server already running may serve stale days until it restarts or the next import or sync.
+- A measurement whose timestamp SQLite cannot date no longer makes a projection rebuild fail; it is stored but
+  not projected, as on the normal write path.
+
 ## [0.13.0] - 2026-12-28
 
 Device model provenance and device-specific baselines, practical-significance evaluation for trends and period comparisons, streamlined first-run onboarding (`quantified-self-doctor --print-config`, per-user default DB path), read-only database access for read tools, evidence-backed importer compatibility docs, and strict final-answer scoring in the live agent eval.

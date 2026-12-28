@@ -725,12 +725,30 @@ def _schema_lock(conn: sqlite3.Connection) -> Iterator[None]:
 _PROJECTION_TRIGGERS = frozenset({"trg_measurements_ai", "trg_measurements_au", "trg_measurements_ad"})
 
 
+def _recover_projection(conn: sqlite3.Connection) -> None:
+    """Rebuild daily_metrics if an interrupted write left it behind measurements (SEC-002).
+
+    A consistent database is only read. Otherwise wait for any running import (which is inconsistent only
+    until it finishes) and let db_invariant.recover check again under SQLite's write lock. Raises
+    db_invariant.ProjectionRecoveryError, having changed nothing, if it cannot be rebuilt."""
+    if not db_invariant.needs_recovery(conn):
+        return
+    with _import_lock(conn):
+        # Without fcntl (Windows) there is no import lock, so allow a long wait for SQLite's own.
+        conn.execute(f"PRAGMA busy_timeout = {SCHEMA_LOCK_TIMEOUT_S * 1000}")
+        try:
+            if db_invariant.recover(conn):
+                logger.warning("daily_metrics did not match measurements; rebuilt it.")
+        finally:
+            conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+
+
 def ensure_write_ready(conn: sqlite3.Connection) -> None:
     """For write operations. Initialization belongs to server start-up, so this only checks, and calls
     ensure_schema when the database is not usable for a write: not yet initialized or older than this release
     (created or restored after start-up), or missing a projection trigger (a bulk load killed between dropping
-    and reinstalling them). A healthy database is not touched. Reinstalling a missing trigger does not rebuild
-    rows the projection missed meanwhile."""
+    and reinstalling them). A healthy database is not touched. ensure_schema also rebuilds a stale projection. With
+    all triggers present this check does not look for one: that waits for the next ensure_schema."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
     if version > SCHEMA_VERSION:
         return
@@ -777,6 +795,10 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     first creates the narrow daily_metrics table: bootstrap() is what
     keeps the triggers installed, migrations only touch table DDL.
 
+    Finally checks daily_metrics against measurements and rebuilds it if they
+    disagree (see _recover_projection); raises rather than returning with an
+    inconsistent projection.
+
     Safe to call on every startup/import — every migration is a
     no-op once already applied, and user_version already at SCHEMA_VERSION
     is the common case. Requires a writable connection; commits before
@@ -803,6 +825,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             conn.execute(f"PRAGMA user_version = {version}")
         conn.commit()
         db_invariant.bootstrap(conn)
+        _recover_projection(conn)
 
 
 # Sentinel `measurements.source` value for a row written by
