@@ -24,7 +24,7 @@ It prints a ready-to-paste entry with the absolute paths for your machine:
 
 Absolute paths matter because desktop apps often do not see your terminal's `PATH`.
 
-`--print-config` needs a release newer than 0.12.1. On 0.12.1, write the entry yourself: take `command` from
+`--print-config` requires version 0.13.0 or later. On older releases, write the entry yourself: take `command` from
 `which quantified-self-mcp` (Windows: `where quantified-self-mcp`) and set `HEALTH_DB_PATH` to the full path of
 your database. In JSON on Windows, write each backslash twice.
 

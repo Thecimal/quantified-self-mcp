@@ -71,7 +71,7 @@ from starlette.middleware import Middleware
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-__version__ = "0.12.1"
+__version__ = "0.13.0"
 
 from analytics import (
     Point,

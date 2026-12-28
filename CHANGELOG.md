@@ -7,31 +7,39 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-28
+
+Device model provenance and device-specific baselines, practical-significance evaluation for trends and period comparisons, streamlined first-run onboarding (`quantified-self-doctor --print-config`, per-user default DB path), read-only database access for read tools, evidence-backed importer compatibility docs, and strict final-answer scoring in the live agent eval.
+
+**Upgrading:** this release migrates the database to schema version 13 (adding `device_model` to `measurements`). A database migrated to version 13 cannot be restored by an older release's backup tool.
+
 ### Added
 
 - **Device-specific baselines (#99).** `get_baseline` accepts an optional `device_model`. Only days resting entirely
   on that model are used, taken unchanged from the daily projection; unknown-device and mixed days are excluded and
   counted in `device_filter`. A filtered claim never outranks the unfiltered one. Without the argument, results are
   unchanged. This is not sensor validation or cross-device calibration.
-- **Strict final-answer checks in the live agent eval.** `python -m eval.agent --model <id> --strict` exits 1 when a
-  scenario with an `answer` spec fails or is not scored. Traces, `scenarios.jsonl` and `summary.json` now report
-  `PASS`, `FAIL` or `NOT_SCORED` per answer. Two false passes are fixed: text from a loop that never finished is no
-  longer scored as the final answer, and an invented step count for an empty window now fails grounding. Checks on
-  synthetic data do not establish clinical safety or medical reliability.
-
-- **Health Auto Export `heart_rate` is now fixture-tested.** `docs/compatibility.md` previously marked this
-  cell 🧩 (implemented, documented, but asserted by no test — see the Unreleased entry below on the rewritten
-  compatibility doc). A new test,
-  `tests/test_health_auto_export_adapter.py::test_health_auto_export_heart_rate_is_persisted_with_provenance`,
-  imports a synthetic fixture through the real adapter and checks the value, `bpm` unit, timestamp and source
-  all the way through to the `measurements` table and the `daily_metrics` projection; the cell is now 🧪. No
-  implementation changes were needed — the gap was in test coverage only.
 - **Device model provenance (#99, phase 1).** Measurements have an optional `device_model` (schema migration 13),
   filled only from explicit export fields: Apple Health `device`, Health Connect `metadata.device.model` and Garmin
   activity `deviceName`. Existing rows stay `NULL`. A change between known models is disclosed in `data_health` and
   caps claims (`device_model_changed_within_window`, `device_model_changed_between_windows`). Source priority,
   daily values and HRV algorithm checks are unchanged. A database migrated to version 13 cannot be restored by an
   older release's backup tool.
+- **Strict final-answer checks in the live agent eval.** `python -m eval.agent --model <id> --strict` exits 1 when a
+  scenario with an `answer` spec fails or is not scored. Traces, `scenarios.jsonl` and `summary.json` now report
+  `PASS`, `FAIL` or `NOT_SCORED` per answer. Two false passes are fixed: text from a loop that never finished is no
+  longer scored as the final answer, and an invented step count for an empty window now fails grounding. Checks on
+  synthetic data do not establish clinical safety or medical reliability.
+- **Health Auto Export `heart_rate` is now fixture-tested.** `docs/compatibility.md` previously marked this
+  cell 🧩 (implemented, documented, but asserted by no test). A new test,
+  `tests/test_health_auto_export_adapter.py::test_health_auto_export_heart_rate_is_persisted_with_provenance`,
+  imports a synthetic fixture through the real adapter and checks the value, `bpm` unit, timestamp and source
+  all the way through to the `measurements` table and the `daily_metrics` projection; the cell is now 🧪. No
+  implementation changes were needed — the gap was in test coverage only.
+- **`tests/test_compatibility_doc_consistency.py`** — fails the build if `docs/compatibility.md` has an
+  ambiguous `TBD` table cell, if a 🔬 (real-export tested) cell names a provider with no real-data test evidence
+  on disk, or if `docs/fixtures.md`'s per-provider fixture table names a `sample_data/` file or inline test file
+  that does not exist.
 
 ### Changed
 
@@ -43,14 +51,15 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
   Response schemas are unchanged; `must_state` can contain new reason codes. See
   [`docs/tools.md`](docs/tools.md#practical-significance-trend-window_comparison).
 - **Evidence table corrected:** it listed a "top-3 points influence" check that was never implemented.
+- **`quantified-self-doctor`** reports `PASS`/`WARN`/`FAIL` with next steps, checks schema version and integrity, accepts `--db-path`, prints a client configuration with `--print-config`, and exits 1 on any `FAIL`.
+- **Streamlined onboarding:** one quick start in the README, with a new [getting-started guide](docs/getting-started.md) and an end-to-end onboarding test.
 - **`docs/compatibility.md` rewritten to be evidence-backed.** Every `TBD` cell is replaced with a precise
   status (🔬 real-export tested, 🧪 fixture-tested, 🧩 implemented but not fixture-tested, or ❌ not provided by
   the source), the table now covers all nine importers plus CSV instead of five, "Not supported: Garmin,
   Fitbit" is removed (both have full adapters, tests, and in Fitbit's case real-export validation), the
   nonexistent "Body fat (%)" row is replaced with a note that `body_fat` is not a registered metric, and "Mood
   (1-5)" is corrected to the registry's actual 1-10 scale. A new Evidence section names the exact test function
-  backing every claim, including one real gap found in the audit: Health Auto Export's `heart_rate` is
-  implemented and documented but asserted by no test.
+  backing every claim.
 - **`docs/fixtures.md`'s per-provider fixture table filled in.** Documents which fixtures are committed files
   under `sample_data/` versus built inline in a test function (Oura, Health Connect and Google Fit have no
   committed fixture file), and corrects "Adding a fixture" to say only the CSV/Apple Health pair is produced by
@@ -61,22 +70,10 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
   [Import check](https://github.com/Thecimal/quantified-self-mcp/issues/new?template=import_report.yml) issue
   (metrics and day counts, never values) instead of only being told to "record it in compatibility.md".
 
-### Added
-
-- **`tests/test_compatibility_doc_consistency.py`** — fails the build if `docs/compatibility.md` has an
-  ambiguous `TBD` table cell, if a 🔬 (real-export tested) cell names a provider with no real-data test evidence
-  on disk, or if `docs/fixtures.md`'s per-provider fixture table names a `sample_data/` file or inline test file
-  that does not exist.
-
 ### Fixed
 
 - A database created by an installed package no longer defaults to a location inside `site-packages`, where rebuilding the environment could delete it. New installs use the per-user data directory; a database already inside `site-packages` stays in use.
 - `quantified-self-init-db --demo` no longer writes synthetic data into a database that holds anything but demo data.
-
-### Changed
-
-- `quantified-self-doctor` reports `PASS`/`WARN`/`FAIL` with next steps, checks schema version and integrity, accepts `--db-path`, prints a client configuration with `--print-config`, and exits 1 on any `FAIL`.
-- One quick start in the README, with a new [getting-started guide](docs/getting-started.md) and an end-to-end onboarding test.
 
 ### Security
 
