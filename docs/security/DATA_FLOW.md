@@ -152,8 +152,8 @@ mean "local inference".
 ## Boundary 7: MCP tool → AI client (transport)
 
 - **Data:** the tool result above, plus tool arguments coming back.
-- **Processing:** FastMCP over **stdio** (default) or **HTTP** (`PORT` set or
-  `--transport http`); optional `ToolTelemetryMiddleware` (`telemetry.py`) records
+- **Processing:** FastMCP over **stdio** (default) or **HTTP** (only with
+  `--transport http`, or `server:app`); optional `ToolTelemetryMiddleware` (`telemetry.py`) records
   tool name, success, duration and error category only.
 - **Leaves the machine:** stdio: no. HTTP: only to whoever can reach the
   socket (loopback by default; a non-loopback `FASTMCP_HOST` logs a warning).
@@ -163,11 +163,11 @@ mean "local inference".
   or whose `Origin` (if present) is not exactly in `HEALTH_HTTP_ALLOWED_ORIGINS`.
   The 403 is sent before the request reaches MCP, and only the offending header
   is logged (SEC-026; `tests/test_http_transport_exposure.py`).
-- **Remaining risk:** HTTP has no authentication. The `Host`/`Origin` check stops
-  browser-driven DNS rebinding, not a non-browser client that can reach the port,
-  and sessions are not bound to a caller (SEC-019); no per-tool
-  permission or confirmation; annotations such as `read_only_hint` are advisory
-  although tools that only read the database open it
+- **Authentication:** every HTTP request needs the bearer token from
+  `HEALTH_HTTP_BEARER_TOKEN`, checked after `Host`/`Origin` and before the body
+  is read (SEC-019; `tests/test_http_auth.py`).
+- **Remaining risk:** one shared token and no TLS; no per-tool
+  permission and no
   read-only (SEC-028).
 
 ## Boundary 8: AI client → model and provider

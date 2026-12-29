@@ -1,4 +1,4 @@
-"""The HTTP transport (selected by setting PORT) has no authentication, so it must not listen on every
+"""The HTTP transport (selected with --transport http) must not listen on every
 network interface unless the operator explicitly asks for that with FASTMCP_HOST.
 
 Before the fix server.main() hard-coded host="0.0.0.0": anyone who could reach the machine could call every
@@ -15,6 +15,7 @@ import asyncio
 import http.client
 import logging
 import os
+import secrets
 import socket
 import subprocess
 import sys
@@ -28,6 +29,14 @@ from starlette.middleware import Middleware
 import server
 
 REPO = Path(__file__).resolve().parent.parent
+TOKEN = secrets.token_urlsafe(32)  # fresh per run; never a fixed value
+AUTH = {"Authorization": f"Bearer {TOKEN}"}
+HTTP_ARGS = ["--transport", "http"]
+
+
+@pytest.fixture(autouse=True)
+def _http_token(monkeypatch):
+    monkeypatch.setenv(server.HTTP_BEARER_TOKEN_ENV, TOKEN)
 
 
 class _RecordingMcp:
@@ -48,12 +57,12 @@ def recorder(monkeypatch):
 def test_without_port_the_server_runs_over_stdio(recorder, monkeypatch):
     monkeypatch.delenv("PORT", raising=False)
     server.main()
-    assert recorder.calls == [((), {})]
+    assert recorder.calls == [((), {"transport": "stdio"})]
 
 
 def test_http_transport_never_hard_codes_a_public_bind(recorder, monkeypatch):
     monkeypatch.setenv("PORT", "8123")
-    server.main()
+    server.main(HTTP_ARGS)
     ((_, kwargs),) = recorder.calls
     assert kwargs["transport"] == "http"
     assert kwargs["port"] == 8123
@@ -65,16 +74,16 @@ def test_loopback_http_does_not_warn(recorder, monkeypatch, caplog):
     monkeypatch.setenv("PORT", "8123")
     monkeypatch.setattr(server.fastmcp_settings, "host", "127.0.0.1")
     with caplog.at_level(logging.WARNING, logger="quantified-self-mcp"):
-        server.main()
-    assert not [r for r in caplog.records if "authentication" in r.getMessage()]
+        server.main(HTTP_ARGS)
+    assert not [r for r in caplog.records if "without TLS" in r.getMessage()]
 
 
 def test_explicit_public_host_is_allowed_but_warns(recorder, monkeypatch, caplog):
     monkeypatch.setenv("PORT", "8123")
     monkeypatch.setattr(server.fastmcp_settings, "host", "0.0.0.0")
     with caplog.at_level(logging.WARNING, logger="quantified-self-mcp"):
-        server.main()
-    warnings = [r.getMessage() for r in caplog.records if "authentication" in r.getMessage()]
+        server.main(HTTP_ARGS)
+    warnings = [r.getMessage() for r in caplog.records if "without TLS" in r.getMessage()]
     assert len(warnings) == 1
     assert "0.0.0.0" in warnings[0] and "FASTMCP_HOST" in warnings[0]
     assert len(recorder.calls) == 1  # still starts: the operator asked for it
@@ -105,7 +114,7 @@ def test_real_server_with_port_is_reachable_on_loopback_only(tmp_path):
     env = {k: v for k, v in os.environ.items() if k not in {"FASTMCP_HOST", "PYTHONPATH"}}
     env.update(PORT=str(port), HEALTH_DB_PATH=str(tmp_path / "health.db"), FASTMCP_CHECK_FOR_UPDATES="off")
     proc = subprocess.Popen(
-        [sys.executable, str(REPO / "server.py")],
+        [sys.executable, str(REPO / "server.py"), *HTTP_ARGS],
         cwd=REPO,
         env=env,
         stdin=subprocess.DEVNULL,
@@ -132,7 +141,7 @@ def test_real_server_with_port_is_reachable_on_loopback_only(tmp_path):
         request = urllib.request.Request(
             f"http://127.0.0.1:{port}/mcp",
             data=initialize,
-            headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
+            headers={**AUTH, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"},
         )
         with urllib.request.urlopen(request, timeout=10) as response:
             assert response.status == 200
@@ -188,7 +197,9 @@ def _asgi_send(app, headers, scope_type="http"):
 
 
 def _status(app, host="127.0.0.1:8000", origin=None, extra_headers=()):
-    headers = [] if host is None else [("host", host)]
+    headers = [("authorization", AUTH["Authorization"])]
+    if host is not None:
+        headers.append(("host", host))
     if origin is not None:
         headers.append(("origin", origin))
     headers.extend(extra_headers)
@@ -382,7 +393,7 @@ def test_main_installs_the_guard_on_the_http_transport(recorder, monkeypatch):
     monkeypatch.setenv(server.HTTP_ALLOWED_HOSTS_ENV, "mcp.example.test")
     monkeypatch.delenv(server.HTTP_ALLOWED_ORIGINS_ENV, raising=False)
     monkeypatch.delenv("FLY_APP_NAME", raising=False)
-    server.main()
+    server.main(HTTP_ARGS)
     ((_, kwargs),) = recorder.calls
     (middleware,) = kwargs["middleware"]
     assert middleware.cls is server.HttpHostOriginGuard
@@ -397,7 +408,7 @@ def test_main_refuses_to_start_http_with_an_invalid_allowlist(recorder, monkeypa
     monkeypatch.setenv("PORT", "8123")
     monkeypatch.setenv(server.HTTP_ALLOWED_ORIGINS_ENV, "*")
     with pytest.raises(SystemExit) as excinfo:
-        server.main()
+        server.main(HTTP_ARGS)
     assert excinfo.value.code == 2
     assert recorder.calls == []
     assert server.HTTP_ALLOWED_ORIGINS_ENV in capsys.readouterr().err
@@ -408,7 +419,7 @@ def test_stdio_is_unaffected_by_the_http_allowlists(recorder, monkeypatch):
     monkeypatch.setenv(server.HTTP_ALLOWED_HOSTS_ENV, "*")  # invalid, but only HTTP reads it
     monkeypatch.setenv(server.HTTP_ALLOWED_ORIGINS_ENV, "*")
     server.main()
-    assert recorder.calls == [((), {})]
+    assert recorder.calls == [((), {"transport": "stdio"})]
 
 
 INITIALIZE = (
@@ -429,7 +440,8 @@ def _server_env(tmp_path, port, **extra):
 
 def _post_initialize(port, host, origin=None):
     # http.client sends the Host header given here instead of its own, which urllib can't be relied on to do.
-    headers = {"Host": host, "Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
+    headers = {**AUTH, "Host": host, "Content-Type": "application/json"}
+    headers["Accept"] = "application/json, text/event-stream"
     if origin is not None:
         headers["Origin"] = origin
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
@@ -450,7 +462,7 @@ def test_real_http_server_enforces_host_and_origin(tmp_path):
         HEALTH_HTTP_ALLOWED_ORIGINS="http://localhost:6274",
     )
     proc = subprocess.Popen(
-        [sys.executable, str(REPO / "server.py")],
+        [sys.executable, str(REPO / "server.py"), *HTTP_ARGS],
         cwd=REPO,
         env=env,
         stdin=subprocess.DEVNULL,
@@ -505,7 +517,7 @@ def test_real_http_server_enforces_host_and_origin(tmp_path):
 def test_real_http_server_does_not_start_with_an_invalid_allowlist(tmp_path):
     port = _free_port()
     result = subprocess.run(
-        [sys.executable, str(REPO / "server.py")],
+        [sys.executable, str(REPO / "server.py"), *HTTP_ARGS],
         cwd=REPO,
         env=_server_env(tmp_path, port, HEALTH_HTTP_ALLOWED_HOSTS="*.example.test"),
         stdin=subprocess.DEVNULL,

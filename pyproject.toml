@@ -103,6 +103,7 @@ include = [
     "schemas.py",
     "source_coverage.py",
     "telemetry.py",
+    "http_auth.py",
     "sync_cli.py",
     "connectors/*.py",
     "tools/*.py",

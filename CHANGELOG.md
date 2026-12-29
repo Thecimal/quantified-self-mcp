@@ -7,6 +7,17 @@ Versions correspond to the [PyPI release history](https://pypi.org/project/quant
 
 ## [Unreleased]
 
+**Upgrading (HTTP transport only; stdio is unaffected):** add `--transport http` to your start command and set
+`HEALTH_HTTP_BEARER_TOKEN` (32+ characters), then configure clients to send `Authorization: Bearer <token>`.
+Hosted deployments that run `server:app` need the variable too, or they will not serve.
+
+### Security
+
+- **HTTP requires bearer-token authentication (SEC-019).** Applies to every path and method, on `--transport http`,
+  `server:app` and `fastmcp run`. Failures get 401; a missing or invalid token stops start-up.
+- **HTTP is selected explicitly (SEC-027).** `PORT` and `FASTMCP_TRANSPORT` no longer start it; `--port` or `--host`
+  without `--transport http` is an error.
+
 ### Fixed
 
 - **A `daily_metrics` projection left behind by an interrupted write is now rebuilt (SEC-002).** Initialization

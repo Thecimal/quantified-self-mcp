@@ -126,9 +126,12 @@ today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
   Earlier releases logged a warning, ignored the name and kept running with that
   metric exposed.
 - **The default transport is stdio**, which trusts the process that launched the
-  server. There is no authentication and no per-tool permission system. The HTTP
-  transport (enabled by setting `PORT` or `--transport http`) has **no
-  authentication**: use it only on loopback, never on an untrusted network.
+  server. There is no per-tool permission system.
+- **The HTTP transport requires a bearer token** and starts only with
+  `--transport http` (or when you run `server:app` or `fastmcp run` yourself).
+  Every request needs `Authorization: Bearer <HEALTH_HTTP_BEARER_TOKEN>`. It is
+  one shared token: whoever holds it can use every tool, including writes and
+  exports. The server does not provide TLS.
 - **The HTTP transport validates `Host` and `Origin`** to stop DNS rebinding,
   where a web page makes your browser call the local server under the attacker's
   hostname. A request gets HTTP 403 unless its `Host` is `localhost`,
@@ -138,13 +141,12 @@ today; see [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md) and
   in `HEALTH_HTTP_ALLOWED_ORIGINS`. No origin is trusted by default, wildcards are
   refused, and an invalid entry stops the HTTP server from starting. A request
   with no `Origin` (what non-browser MCP clients send) is accepted.
-  **This is not authentication.** Any program that can reach the port can send an
-  allowed `Host` and no `Origin`, so local malware or another local account can
-  still call every tool. If you bind to a non-loopback address (`FASTMCP_HOST`),
-  you must list the name clients use in `HEALTH_HTTP_ALLOWED_HOSTS`, and anyone on
-  that network who can reach the port can read and change your data unless a
-  proxy in front of the server enforces authentication. A trusted origin can
-  drive the server from a browser, so list only pages you control.
+  These checks do not identify the caller; the bearer token does. If you bind to
+  a non-loopback address (`FASTMCP_HOST`), you must list the name clients use in
+  `HEALTH_HTTP_ALLOWED_HOSTS`, and you should put a TLS-terminating proxy in
+  front, because the token and your data otherwise cross the network
+  unencrypted. A trusted origin can reach the server from a browser, so list only
+  pages you control.
 - **Live sync (`quantified-self-sync`, optional) is the only code that makes
   outbound requests.** `connect oura` and `sync` call Oura's API over HTTPS
   (redirects are not followed, so a token is never re-sent elsewhere). The MCP

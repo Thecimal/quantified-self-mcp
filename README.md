@@ -130,7 +130,7 @@ quantified-self-doctor --print-config --db-path ~/quantified-self.db
 Other sources (Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV):
 [import guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md).
 
-> **Important:** **Upgrading to 0.12?** The database migrates to schema version 12 on first start. An unknown name in `HEALTH_PRIVATE_FIELDS` now stops the server instead of leaving that metric exposed. The HTTP transport refuses requests whose `Host` or `Origin` isn't trusted; see [Optional HTTP Transport](#optional-http-transport) (stdio is unaffected). **Coming from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`; re-run the import for each HRV source. Fitbit users: re-import once on 0.11.1 or later to fix nights that were counted twice.
+> **Important:** **Upgrading to 0.12?** The database migrates to schema version 12 on first start. An unknown name in `HEALTH_PRIVATE_FIELDS` now stops the server instead of leaving that metric exposed. The HTTP transport refuses requests whose `Host` or `Origin` isn't trusted and, after 0.13.0, needs `--transport http` and a bearer token; see [Optional HTTP Transport](#optional-http-transport) (stdio is unaffected). **Coming from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`; re-run the import for each HRV source. Fitbit users: re-import once on 0.11.1 or later to fix nights that were counted twice.
 
 ### Other clients
 
@@ -326,7 +326,19 @@ quantified-self-sync status                   # cursor, last success and last er
 Oura's `daily_activity`, `sleep` and `workout` collections are synced (steps, sleep duration, RMSSD HRV, lowest night heart rate, workout minutes). On a headless machine, put credentials in environment variables instead of the keychain: `QS_OURA_TOKEN` (a bearer token, used as is and never refreshed) and `QS_LISTEN_TOKEN`. See [Automated Apple Health Sync](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/apple-health-auto-sync.md) to set up the phone, and [Adding a Connector](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/adding-a-connector.md) to contribute one.
 
 ### Optional HTTP Transport
-stdio is the default and needs no configuration. Setting `PORT` (or `--transport http --port 8000`) serves MCP over HTTP at `http://127.0.0.1:<port>/mcp`. **HTTP has no authentication**, so keep it on loopback.
+stdio is the default and needs no configuration. HTTP starts only with `--transport http` (setting `PORT` or `FASTMCP_HOST` does not start it) and requires a bearer token in `HEALTH_HTTP_BEARER_TOKEN`:
+
+```bash
+# A random token for this shell. It is not saved anywhere by the server.
+export HEALTH_HTTP_BEARER_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
+quantified-self-mcp --transport http --port 8000   # http://127.0.0.1:8000/mcp
+```
+
+Every HTTP request must send `Authorization: Bearer <token>`, or gets 401. Tokens in the URL are not accepted. The token must be at least 32 characters (letters, digits and `-._~+/`, optionally ending in `=`); without a valid one the server does not start. This also applies to `uvicorn server:app` and `fastmcp run`.
+
+- **Client setup:** configure your MCP client to send that header. For local development, export the variable in the shell that starts both the server and the client.
+- **Rotation:** set a new value, restart the server, then update clients. There is one token, so the old one stops working at restart.
+- **Network use:** the server speaks plain HTTP. Beyond loopback, put a TLS-terminating reverse proxy in front, have it pass `Authorization` through unchanged, and block direct access to the server's port. Keep the token in your platform's secret store.
 
 To block DNS rebinding, requests get HTTP 403 unless their `Host` is `localhost`, `127.0.0.1` or `::1`, and any request that carries an `Origin` header is refused unless that origin is listed exactly. Non-browser MCP clients send no `Origin` and need no configuration.
 
@@ -336,7 +348,7 @@ export HEALTH_HTTP_ALLOWED_ORIGINS=http://localhost:6274
 # Non-loopback bind (container, LAN, reverse proxy): list the hostname clients use
 export FASTMCP_HOST=0.0.0.0 HEALTH_HTTP_ALLOWED_HOSTS=mcp.example.internal
 ```
-Both are comma-separated, exact-match lists: hosts are hostnames or IP addresses without a port, and origins are `scheme://host[:port]`. Wildcards are refused, and an invalid entry stops the HTTP server from starting. On Fly.io (and so on Manufact), the app's own `<FLY_APP_NAME>.fly.dev` hostname is trusted automatically; a custom domain still needs `HEALTH_HTTP_ALLOWED_HOSTS`. These checks are not authentication. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).
+Both are comma-separated, exact-match lists: hosts are hostnames or IP addresses without a port, and origins are `scheme://host[:port]`. Wildcards are refused, and an invalid entry stops the HTTP server from starting. On Fly.io (and so on Manufact), the app's own `<FLY_APP_NAME>.fly.dev` hostname is trusted automatically; a custom domain still needs `HEALTH_HTTP_ALLOWED_HOSTS`. These checks run before, and in addition to, the token check. See [SECURITY.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/SECURITY.md).
 
 ---
 

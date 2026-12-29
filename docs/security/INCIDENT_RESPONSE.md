@@ -19,7 +19,7 @@ from `quantified-self-backup create`, **exports** are CSV files written by
 | A Dependabot, `pip-audit` or CodeQL alert on a runtime dependency (`fastmcp`, `pydantic`, `pyyaml`) | Vulnerable dependency | GitHub Security tab |
 | `get_data_status` reports `IMPORT_FAILED`, an import row stays `running`, or numbers look wrong | Interrupted or corrupt import; see "Recovery" | `get_import_status`, `get_data_status` |
 | Unexpected files in `exports/`, a database or backup readable by other accounts, a database in a synced folder | Local data exposure | `ls -l` of the data directory |
-| An unexpected listener on the HTTP port, or `HTTP transport is listening on ... with no authentication` in stderr | Unauthenticated HTTP transport exposed | `ss -ltnp`, the server's stderr |
+| An unexpected listener on the HTTP port, or `Rejected an unauthenticated HTTP request` in stderr | Unwanted HTTP exposure or someone probing it | `ss -ltnp`, the server's stderr |
 | Tool-call telemetry showing calls you did not make (only if `QS_TOOL_TELEMETRY_PATH` was set) | A client or another local process is driving the server | the telemetry file (tool name, success, duration only; it records no arguments or data) |
 
 The project keeps no record of which health data was returned to a client. After
@@ -32,7 +32,7 @@ Do the first items immediately; do not wait to understand the cause.
 
 1. **Stop the server.** Quit the MCP client that launched it, or stop the HTTP
    process. Stopping is safe: writes are transactional.
-2. **Cut exposure.** If the HTTP transport was reachable, stop it and unset `PORT`
+2. **Cut exposure.** If the HTTP transport was reachable, stop it, replace `HEALTH_HTTP_BEARER_TOKEN` before any restart, unset `PORT`
    and `FASTMCP_HOST`. Disconnect the machine from the network if remote access is
    suspected.
 3. **Preserve evidence before changing anything.** Copy the data directory
