@@ -86,7 +86,7 @@ Status words: **mitigated**, **partly mitigated**, **not mitigated**.
 | Spoofing | Any HTTP client acts as the owner's AI client | Loopback default bind and a warning for non-loopback (`server.main`); exact-match `Host`/`Origin` allowlist, 403 otherwise (`server.HttpHostOriginGuard`, SEC-026) | partly mitigated | No authentication (SEC-019): any non-browser client that can reach the port is accepted; sessions are not bound to a caller |
 | Spoofing | Imported data claims to be from a trusted source (`daily-log`, a device name) | Provenance and priority rules | partly mitigated | Free-text source names are not authenticated (SEC-037) |
 | Tampering | A client or injected model writes, overwrites or clears data | Bounds on values, allowlisted fields, annotations (`destructive_hint`) | partly mitigated | No permission boundary (SEC-028); private metrics are writable and clearable (SEC-031); `clear_metric` deletes every source's rows; annotations are advisory only |
-| Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003) | partly mitigated | The projection can still fall behind after a hard kill between commit and repair (SEC-002) |
+| Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003); a stale projection is rebuilt at initialization (SEC-002) | partly mitigated | After a hard kill, reads can be stale until the next initialization (see Projection recovery) |
 | Tampering | Planted symlink makes export overwrite a file | `O_NOFOLLOW` and symlink checks (fixed in the working tree: SEC-020) | mitigated in the working tree | Not released yet; Windows has no `O_NOFOLLOW` (the pre-check still refuses symlinks) |
 | Repudiation | Nobody can show what a client read or changed | Optional content-free call telemetry (`telemetry.py`) | not mitigated | No record of what data was returned or written (SEC-024) |
 | Information disclosure | Private values returned to a client | Redaction in every read path; analytics refuse private metrics (`tests/test_privacy_boundary.py`) | mitigated for values | Metadata leaks: SEC-006, SEC-015, SEC-016, SEC-032; a misspelt `HEALTH_PRIVATE_FIELDS` disables it (SEC-007) |
@@ -157,7 +157,8 @@ folders).
 `--replace` import. *Before the fix:* purge and partial insert could be
 committed (SEC-001, demonstrated). *Now (working tree):* rolled back. *Residual:*
 a hard kill between commit and projection rebuild leaves `daily_metrics` behind
-until the import is re-run (SEC-002).
+until the next initialization rebuilds it (SEC-002, resolved; see Projection
+recovery).
 
 **S8. Malicious dependency.** A compromised `fastmcp`, `pydantic`, `pyyaml` or
 build tool runs with the owner's rights. *Mitigations:* version ranges, Dependabot.
@@ -235,14 +236,14 @@ the controls above hold:
 
 Ordered by value. Each maps to an audit finding.
 
-1. Done (SEC-029, SEC-030): schema setup runs once at start-up and reads use read-only connections. Still open from this item: repair the projection after an interrupted import (SEC-002).
+1. Done (SEC-029, SEC-030): schema setup runs once at start-up and reads use read-only connections. The projection is now repaired at initialization after an interrupted import (SEC-002).
 2. HTTP: add a bearer token, require `--transport http` explicitly instead of inferring it from `PORT` (SEC-019, SEC-027). `Host`/`Origin` validation (SEC-026) is implemented; see S3.
 3. A read-only mode and per-tool allowlist, and a confirmation flow for destructive tools (SEC-028).
 4. Mark all stored free text as untrusted in tool output and drop the activity type from `narrative_facts` or quote it (SEC-010, SEC-033).
 5. Decide the policy for private fields on the write path, for sessions and for import counts (SEC-031, SEC-015, SEC-016, SEC-007).
 6. Hide row ids or filter before numbering so gaps do not reveal hidden rows (SEC-032).
 7. Supply chain: pin actions to commit SHAs, split build and publish jobs, add a protected `release` environment and tag ruleset, add `pip-audit` and dependency review to CI, produce an SBOM and build provenance.
-8. Foreign keys and uniqueness in the schema, a start-up integrity check and a projection `verify` (SEC-022, SEC-002).
+8. Foreign keys and uniqueness in the schema, and a start-up integrity check (SEC-022).
 
 ## Read and write database access
 
@@ -253,9 +254,28 @@ Resolved, with regression tests in `tests/test_readonly_access.py`:
 - SEC-030 (parallel calls failing). Reads run no DDL, initialization holds a per-database lock
   (`<database>.init-lock`), and trigger replacement is one transaction.
 
-Not resolved: SEC-002. A hard kill during an import can leave the projection behind the measurements. A later
-write reinstalls missing triggers but does not rebuild rows. SEC-028 (no per-tool permission) is also unchanged:
+SEC-002 is resolved as described under Projection recovery. SEC-028 (no per-tool permission) is also unchanged:
 write tools remain available to any connected client.
+
+### Projection recovery (SEC-002)
+
+Resolved in the working tree, not yet released, with regression tests in `tests/test_projection_recovery.py`.
+
+- **When.** Every `ensure_schema` (server start-up, `quantified-self-init-db`, sync connectors, and a write tool
+  that finds an old schema or missing triggers) compares `daily_metrics` with the canonical aggregation of
+  `measurements`. Read tools never do.
+- **How.** A consistent database is only read. A mismatch is rebuilt under the import lock and SQLite's write
+  lock, checked again, and committed in one transaction.
+- **Failure.** Nothing is changed and `ProjectionRecoveryError` is raised: the server does not start and imports
+  stop. Close other programs using the database, check disk space and permissions, then retry. A write tool that
+  triggered the attempt fails; once the triggers are back, later writes proceed and keep their own days current,
+  while other stale days wait for the next initialization.
+- **Residual.** A server that is already running does not notice a kill in another process that happened after
+  the triggers were reinstalled. Reads can be stale until the server restarts or the next import or sync.
+  Importing rows and rebuilding in one transaction would close this window.
+- Not covered: metrics without an aggregation rule, and timestamps SQLite cannot date, have no projection.
+- Cost: the check reads all measurements (about 0.3 s for 100,000 and 1.1 s for 500,000 synthetic rows in one
+  development container).
 
 ### Operating notes
 

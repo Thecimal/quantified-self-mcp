@@ -296,6 +296,8 @@ def _expected_projection_sql(metric_filter_sql: str = "") -> str:
                {rank} AS rnk
         FROM measurements m
         WHERE EXISTS (SELECT 1 FROM aggregation_rules r WHERE r.metric = m.metric){metric_filter_sql}
+          -- A timestamp SQLite cannot date has no day to project; the triggers skip it too.
+          AND date(m.timestamp) IS NOT NULL
         GROUP BY m.metric, date(m.timestamp), m.source, {group}
     ),
     source_counts AS (

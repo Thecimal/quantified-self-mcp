@@ -82,8 +82,8 @@ mean "local inference".
   integrity-checked (`db/backup.py`).
 - **Remaining risk:** plaintext by default (SEC-014); private fields are stored
   unredacted; no foreign keys (`PRAGMA foreign_keys` is 0) and no uniqueness
-  constraint on `measurements` (SEC-022); the projection can lag after a hard
-  kill (SEC-002);
+  constraint on `measurements` (SEC-022); until the next initialization the
+  projection can lag after a hard kill (SEC-002, repaired then);
   existing databases and WAL files keep whatever
   mode they already have; the CSV export and `*.pre-restore-*` copies are
   plaintext even with SQLCipher.
