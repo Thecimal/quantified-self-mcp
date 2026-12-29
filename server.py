@@ -65,6 +65,7 @@ from urllib.parse import urlsplit
 from fastmcp import FastMCP
 from fastmcp import settings as fastmcp_settings
 from fastmcp.exceptions import ResourceError, ToolError
+from fastmcp.server.http import StarletteWithLifespan
 from mcp.types import ToolAnnotations
 from starlette.datastructures import Headers
 from starlette.middleware import Middleware
@@ -93,6 +94,7 @@ from errors import (
     _tool_error,
 )
 from evidence import build_evidence
+from http_auth import HTTP_BEARER_TOKEN_ENV, BearerAuthMiddleware, bearer_token_from_env
 from logic import (
     MAX_RANGE_DAYS,
     METRIC_BOUNDS,
@@ -273,7 +275,25 @@ async def _lifespan(_server: FastMCP) -> AsyncIterator[None]:
     yield
 
 
-mcp = FastMCP("Quantified Self", instructions=TOOL_ROUTING_INSTRUCTIONS, mask_error_details=True, lifespan=_lifespan)
+class _SecuredFastMCP(FastMCP):
+    """FastMCP whose every HTTP app carries the Host/Origin guard and then bearer authentication.
+
+    http_app() is what mcp.run(), `fastmcp run` and `server:app` all build their app with, so none of them can
+    serve a route without both checks. stdio does not use it.
+    """
+
+    def http_app(self, path=None, middleware=None, *args, **kwargs) -> StarletteWithLifespan:
+        stack = list(middleware or [])
+        if not any(m.cls is HttpHostOriginGuard for m in stack):
+            stack.insert(0, Middleware(HttpHostOriginGuard))
+            kwargs["host_origin_protection"] = False  # see the note above HttpHostOriginGuard
+        stack.append(Middleware(BearerAuthMiddleware))  # innermost: runs after Host/Origin validation
+        return super().http_app(path, stack, *args, **kwargs)
+
+
+mcp = _SecuredFastMCP(
+    "Quantified Self", instructions=TOOL_ROUTING_INSTRUCTIONS, mask_error_details=True, lifespan=_lifespan
+)
 
 # One central, privacy-safe record of every tool call (name, success, duration, error category; never arguments,
 # results or messages). In memory only unless QS_TOOL_TELEMETRY_PATH is set. See telemetry.py.
@@ -290,8 +310,9 @@ mcp.add_middleware(ToolTelemetryMiddleware(tool_telemetry))
 # TransportSecurityMiddleware is switched off by FastMCP and can't be configured through it. This guard is the
 # smallest replacement: exact matches only (no wildcards, no suffix or substring matching) and 403 otherwise.
 #
-# This is not authentication. It stops a browser page from reaching the server under an attacker's hostname or
-# origin, but any non-browser client that can reach the port can still send an allowed Host and no Origin.
+# This is not authentication (that is http_auth.BearerAuthMiddleware, which runs after this). It stops a browser
+# page from reaching the server under an attacker's hostname or origin; a non-browser client can still send an
+# allowed Host and no Origin, and is left to authentication.
 
 HTTP_ALLOWED_HOSTS_ENV = "HEALTH_HTTP_ALLOWED_HOSTS"
 HTTP_ALLOWED_ORIGINS_ENV = "HEALTH_HTTP_ALLOWED_ORIGINS"
@@ -456,6 +477,7 @@ class HttpHostOriginGuard:
         if untrusted is None:
             await self.app(scope, receive, send)
             return
+        scope["query_string"] = b""  # keep a credential wrongly put in the URL out of the access log
         # Only the offending header (repr-escaped, truncated) is logged; the request body is never read.
         logger.warning(
             "Rejected HTTP request with an untrusted %s header %r (403). See %s / %s.",
@@ -474,8 +496,8 @@ class HttpHostOriginGuard:
 # ASGI app for platforms that run this module directly under an ASGI server
 # (e.g. `uvicorn server:app`), rather than invoking `python server.py`.
 # Manufact's auto-detected Python build does exactly this, so this needs to
-# exist at import time regardless of how main() below is invoked. It carries the same Host/Origin guard as
-# main()'s HTTP transport, configured from the environment when the ASGI server starts it.
+# exist at import time regardless of how main() below is invoked. It carries the same Host/Origin guard and
+# bearer authentication as main()'s HTTP transport, configured from the environment when the ASGI server starts it.
 # FastMCP's own Host/Origin guard is switched off explicitly (see the note above HttpHostOriginGuard).
 app = mcp.http_app(middleware=[Middleware(HttpHostOriginGuard)], host_origin_protection=False)
 
@@ -1976,20 +1998,23 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--transport",
         choices=["stdio", "http"],
-        default=None,
-        help="Transport protocol to use (default: stdio, or http if PORT is set).",
+        default="stdio",
+        help=(
+            "Transport protocol to use (default: stdio). HTTP starts only with --transport http and requires "
+            f"a bearer token in {HTTP_BEARER_TOKEN_ENV}."
+        ),
     )
     parser.add_argument(
         "--port",
         "-p",
         type=int,
         default=None,
-        help="Port to listen on for HTTP transport (overrides PORT environment variable).",
+        help="Port for --transport http (overrides the PORT environment variable).",
     )
     parser.add_argument(
         "--host",
         default=None,
-        help="Host address to bind for HTTP transport (defaults to FASTMCP_HOST or loopback 127.0.0.1).",
+        help="Bind address for --transport http (defaults to FASTMCP_HOST or loopback 127.0.0.1).",
     )
     return parser
 
@@ -2015,23 +2040,26 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(normalized_argv)
 
-    # Cloud platforms (e.g. Manufact) set PORT and expect an HTTP server
-    # listening on it; Claude Desktop and other local stdio clients don't
-    # set PORT at all, in which case we fall back to stdio as before.
-    #
-    # The HTTP transport has no authentication and every tool, including the ones that write and
-    # export, is reachable by whoever can reach the port. So it listens on FastMCP's own default
-    # (loopback) unless the operator sets FASTMCP_HOST, e.g. FASTMCP_HOST=0.0.0.0 for a container
-    # that must be reached from outside; that choice is allowed but logged.
-    port_str = str(args.port) if args.port is not None else os.environ.get("PORT")
-    transport = args.transport or ("http" if port_str is not None else "stdio")
-    if args.host:
-        fastmcp_settings.host = args.host
-
-    if transport == "http":
+    # HTTP is opt-in (SEC-027): no environment variable selects it. PORT, FASTMCP_HOST and FASTMCP_TRANSPORT
+    # are all ignored for that choice, which is why stdio is passed to mcp.run() explicitly below.
+    if args.transport == "http":
+        port_str = str(args.port) if args.port is not None else os.environ.get("PORT")
         if port_str is None:
             parser.error("--transport http requires --port or PORT environment variable")
-        port = int(port_str)
+        try:
+            port = int(port_str)
+        except ValueError:
+            port = 0
+        if not 0 < port < 65536:
+            parser.error("the HTTP port must be a number from 1 to 65535")
+        if args.host:
+            fastmcp_settings.host = args.host
+        # Authentication (SEC-019) and Host/Origin validation (DNS-rebinding protection) are checked here so
+        # that bad configuration stops start-up before anything listens.
+        try:
+            bearer_token_from_env()
+        except ValueError as exc:
+            parser.error(str(exc))
         # Host/Origin validation (DNS-rebinding protection). A bad allowlist stops start-up here, before
         # anything listens, rather than being dropped.
         try:
@@ -2040,9 +2068,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             parser.error(str(exc))
         if fastmcp_settings.host not in _LOOPBACK_HOSTS:
             logger.warning(
-                "HTTP transport is listening on %s:%s with no authentication: anyone who can reach "
-                "this address can read and change your health data. Set FASTMCP_HOST=127.0.0.1 "
-                "unless a trusted proxy in front of this server enforces access control. Requests are "
+                "HTTP transport is listening on %s:%s without TLS: the bearer token and your health data "
+                "cross the network unencrypted. Set FASTMCP_HOST=127.0.0.1, or put a TLS-terminating "
+                "proxy in front and block direct access to this port. Requests are "
                 "refused (403) unless their Host is localhost, 127.0.0.1, ::1 or a name listed in %s "
                 "(currently: %s).",
                 fastmcp_settings.host,
@@ -2057,7 +2085,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             host_origin_protection=False,
         )
     else:
-        mcp.run()
+        if args.port is not None or args.host is not None:
+            parser.error("--port and --host only apply with --transport http")
+        if "PORT" in os.environ:
+            logger.warning("PORT is set but ignored: serving stdio. HTTP requires --transport http.")
+        mcp.run(transport="stdio")
 
 
 if __name__ == "__main__":

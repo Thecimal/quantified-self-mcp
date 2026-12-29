@@ -59,7 +59,8 @@ def test_invalid_cli_flag_exits_code_2_and_never_call_mcp_run(recorder, capsys):
     assert recorder.calls == []
 
 
-def test_cli_explicit_transport_and_port(recorder):
+def test_cli_explicit_transport_and_port(recorder, monkeypatch):
+    monkeypatch.setenv("HEALTH_HTTP_BEARER_TOKEN", "t" * 32)
     server.main(["--transport", "http", "--port", "9999"])
     assert len(recorder.calls) == 1
     args, kwargs = recorder.calls[0]

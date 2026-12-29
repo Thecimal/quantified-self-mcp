@@ -40,8 +40,8 @@ has not been released yet.
    process. Controls: canonical ingestion contract, metric allowlist, numeric
    bounds, text cap (`ingest.MAX_TEXT_LENGTH`), archive size/ratio limits,
    transactional load.
-2. **AI client → MCP server** (stdio or HTTP). The server trusts any caller that
-   can reach it: no authentication, no per-tool permission. Controls: schema
+2. **AI client → MCP server** (stdio or HTTP). Over stdio the server trusts the
+   launching process; over HTTP it requires the bearer token. No per-tool permission. Controls: schema
    validation, input bounds, parameterised SQL, redaction of private fields.
 3. **Server → database/filesystem.** One process, the owner's rights. Controls: parameterised SQL, no
    path parameters, owner-only files for new databases/backups/exports,
@@ -67,10 +67,10 @@ project cannot defend against them (section 8).
 ## 4. Attack surfaces
 
 - 20 MCP tools, 1 resource, 1 resource template, 2 prompts (`server.py`, `tools/`).
-- stdio transport (default) and the optional HTTP transport (`PORT`, `--transport http`; `server.app`).
+- stdio transport (default) and the optional HTTP transport (`--transport http`; `server.app`).
 - Eight import adapters and the CSV importer, plus `init_db.py` options.
 - The data directory: database, WAL, backups, exports, optional telemetry file (`QS_TOOL_TELEMETRY_PATH`).
-- Environment variables: `HEALTH_DB_PATH`, `HEALTH_PRIVATE_FIELDS`, `HEALTH_DB_PASSPHRASE`, `PORT`, `FASTMCP_HOST`,
+- Environment variables: `HEALTH_DB_PATH`, `HEALTH_PRIVATE_FIELDS`, `HEALTH_DB_PASSPHRASE`, `HEALTH_HTTP_BEARER_TOKEN`, `PORT`, `FASTMCP_HOST`,
   and for live sync `QS_OURA_TOKEN`, `QS_OURA_CLIENT_ID`, `QS_OURA_CLIENT_SECRET`, `QS_LISTEN_TOKEN`.
 - Live sync (optional): responses from Oura's API; the webhook receiver (`POST /ingest/apple-health`, default
   `127.0.0.1:8787`); the one-shot OAuth redirect listener on `127.0.0.1:8789` during `connect oura`; keychain
@@ -83,7 +83,7 @@ Status words: **mitigated**, **partly mitigated**, **not mitigated**.
 
 | STRIDE | Threat | Existing mitigation | Status | Residual risk |
 | --- | --- | --- | --- | --- |
-| Spoofing | Any HTTP client acts as the owner's AI client | Loopback default bind and a warning for non-loopback (`server.main`); exact-match `Host`/`Origin` allowlist, 403 otherwise (`server.HttpHostOriginGuard`, SEC-026) | partly mitigated | No authentication (SEC-019): any non-browser client that can reach the port is accepted; sessions are not bound to a caller |
+| Spoofing | Any HTTP client acts as the owner's AI client | Bearer token on every HTTP request, compared in constant time, 401 otherwise (`http_auth.BearerAuthMiddleware`, SEC-019); exact-match `Host`/`Origin` allowlist, 403 otherwise (SEC-026); HTTP only when selected (SEC-027); loopback default bind | mitigated in the working tree | One shared token with no identity, expiry, scopes or rate limit; no TLS |
 | Spoofing | Imported data claims to be from a trusted source (`daily-log`, a device name) | Provenance and priority rules | partly mitigated | Free-text source names are not authenticated (SEC-037) |
 | Tampering | A client or injected model writes, overwrites or clears data | Bounds on values, allowlisted fields, annotations (`destructive_hint`) | partly mitigated | No permission boundary (SEC-028); private metrics are writable and clearable (SEC-031); `clear_metric` deletes every source's rows; annotations are advisory only |
 | Tampering | Interrupted or concurrent import corrupts data | Transactions for writes; `BEGIN IMMEDIATE`; rollback on any `BaseException` and a per-database import lock (fixed in the working tree: SEC-001, SEC-003); a stale projection is rebuilt at initialization (SEC-002) | partly mitigated | After a hard kill, reads can be stale until the next initialization (see Projection recovery) |
@@ -112,12 +112,12 @@ no marking of free text as untrusted, no confirmation, whether a given model
 obeys is unverified.
 
 **S2. Compromised or malicious MCP client.** A process that can start the server
-over stdio, or reach an HTTP port, can call every tool. *Impact:* read all
+over stdio, or holds the HTTP bearer token, can call every tool. *Impact:* read all
 non-private data, write or delete any metric including private ones, create
 plaintext exports. *Residual:* by design there is no authorization boundary
 (SEC-028).
 
-**S3. DNS rebinding against the HTTP transport (SEC-026).** With `PORT` set, a web
+**S3. DNS rebinding against the HTTP transport (SEC-026).** With the HTTP transport running, a web
 page can make the browser send requests to `127.0.0.1:<port>` under the
 attacker's hostname. *Impact if unchecked:* full tool access from a web page.
 *Mitigation:* `server.HttpHostOriginGuard` answers 403 unless the `Host` hostname
@@ -129,9 +129,13 @@ wildcards or suffix matching, and invalid entries stop start-up. It covers both
 `tests/test_http_transport_exposure.py`, which sends real requests to a running
 server: rebinding hostnames, suffix-spoofed hosts, and malicious, wrong-port or
 wrong-scheme origins get 403, and loopback initialization still works. *Status:*
-mitigated for browser-driven rebinding. *Residual:* this is not authentication.
-Any non-browser client that can reach the port can send an allowed `Host` and
-no `Origin` (SEC-019). The `Host` port is not compared, only the hostname. An
+mitigated for browser-driven rebinding. *Residual:* this check does not identify the
+caller; bearer authentication does (SEC-019, resolved in the working tree and
+demonstrated by `tests/test_http_auth.py`, which sends real requests to the
+server started by `server.py`, `uvicorn server:app` and `fastmcp run`). HTTP
+starts only when selected (SEC-027, resolved, same tests). Still open: a single
+shared token with no expiry or rate limit, no TLS, and no per-tool permission.
+The `Host` port is not compared, only the hostname. An
 origin the owner lists is fully trusted, so a compromised page at that origin
 can drive the server. Browsers or proxies that strip `Origin` and rewrite `Host`
 fall outside this check.
@@ -212,6 +216,7 @@ canonical contract as an imported file; a 32 MiB response cap; a page limit.
 | Transactional import, interrupt-safe | `db/invariant.py: bulk_insert_measurements`, `tests/test_security_import_hardening.py`, `tests/test_incremental_import.py` |
 | Backup and restore validation | `db/backup.py`, `tests/test_backup_restore.py`, `tests/test_security_sqlite_hardening.py` |
 | Loopback default for HTTP | `server.main`, `tests/test_http_transport_exposure.py` |
+| Bearer authentication and explicit transport selection | `http_auth.py`, `server._SecuredFastMCP`, `tests/test_http_auth.py` |
 | Content-free telemetry | `telemetry.py`, `tests/test_tool_telemetry.py` |
 | Sync credentials kept out of the database and files; webhook auth, size cap; no live network in tests | `connectors/credentials.py`, `connectors/listen.py`, `tests/test_sync_connectors.py` |
 
@@ -237,7 +242,7 @@ the controls above hold:
 Ordered by value. Each maps to an audit finding.
 
 1. Done (SEC-029, SEC-030): schema setup runs once at start-up and reads use read-only connections. The projection is now repaired at initialization after an interrupted import (SEC-002).
-2. HTTP: add a bearer token, require `--transport http` explicitly instead of inferring it from `PORT` (SEC-019, SEC-027). `Host`/`Origin` validation (SEC-026) is implemented; see S3.
+2. Done (SEC-019, SEC-027, SEC-026): HTTP is opt-in, requires a bearer token and validates `Host`/`Origin`; see S3. TLS comes from a proxy.
 3. A read-only mode and per-tool allowlist, and a confirmation flow for destructive tools (SEC-028).
 4. Mark all stored free text as untrusted in tool output and drop the activity type from `narrative_facts` or quote it (SEC-010, SEC-033).
 5. Decide the policy for private fields on the write path, for sessions and for import counts (SEC-031, SEC-015, SEC-016, SEC-007).

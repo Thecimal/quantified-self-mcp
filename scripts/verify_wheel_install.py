@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 REQUIRED_FILES = {
     "server.py", "init_db.py", "logic.py", "metric_registry.py", "analytics.py", "evidence.py",
     "import_adapters.py", "data_health.py", "doctor.py", "errors.py", "ingest.py", "privacy.py",
-    "schemas.py", "source_coverage.py", "telemetry.py",
+    "schemas.py", "source_coverage.py", "telemetry.py", "http_auth.py",
     "tools/__init__.py", "tools/health.py", "tools/measurements.py", "tools/status.py", "tools/workouts.py",
     "db/__init__.py", "db/schema.sql", "db/invariant.py", "db/aggregation.py", "db/backup.py",
     "qs_evidence/__init__.py", "qs_evidence/models.py", "qs_evidence/registry.py",
