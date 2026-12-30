@@ -32,27 +32,45 @@ cd quantified-self-mcp
 Create and activate your development environment according to the installation
 instructions in the README.
 
-Install the development dependencies (this also pulls in `requirements.txt`,
-plus `pytest`, `ruff`, and the other tools needed to actually run the checks
-below — `pip install -r requirements.txt` alone is not enough to develop or
-test the project):
+Install the development environment from `pyproject.toml` and `uv.lock`
+(reproducible locked versions of runtime and dev tools — `pytest`, `ruff`,
+`mypy`, `build`, etc.):
 
 ```bash
-pip install -r requirements-dev.txt
+uv sync
+```
+
+To also run the real SQLCipher encryption tests (Linux x86_64 wheels):
+
+```bash
+uv sync --extra encryption
+```
+
+If you prefer `pip` (25.1+) without `uv`, install the PEP 735 dev group directly:
+
+```bash
+pip install --group dev -e .
+```
+
+When changing dependency ranges in `pyproject.toml`, refresh and verify the lockfile:
+
+```bash
+uv lock
+uv lock --check
 ```
 
 Run the test suite:
 
 ```bash
-pytest
+uv run pytest
 ```
 
 Run the linter and type checker (CI runs these too — a pull request won't pass CI if these
 don't):
 
 ```bash
-ruff check .
-mypy .
+uv run ruff check .
+uv run mypy .
 ```
 
 To try the server against real sample data, generate or regenerate it with

@@ -5,7 +5,7 @@
 
 version: 2
 updates:
-  # requirements.txt / requirements-dev.txt / pyproject.toml
+  # pyproject.toml / uv.lock
   - package-ecosystem: "pip"
     directory: "/"
     schedule:

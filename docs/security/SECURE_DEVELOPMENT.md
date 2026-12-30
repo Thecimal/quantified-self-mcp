@@ -37,14 +37,15 @@ claims a certification; see [`SECURITY_READINESS.md`](SECURITY_READINESS.md).
 Run before opening a pull request (the same commands CI runs):
 
 ```bash
-pip install -r requirements-dev.txt
-ruff check .
-mypy .
-python -m pytest tests/ qs_evidence/tests
+uv lock --check
+uv sync --frozen --extra encryption
+uv run --no-sync ruff check .
+uv run --no-sync mypy .
+uv run --no-sync python -m pytest tests/ qs_evidence/tests
 ```
 
 Use `python -m pytest` for single files (bare `pytest tests/x.py` cannot import
-the repository's modules). CI runs the suite on Python 3.10 to 3.13
+the repository's modules). CI runs the suite on Python 3.10 to 3.14
 (`.github/workflows/ci.yml`) and CodeQL runs on every push, pull request and
 weekly (`.github/workflows/codeql.yml`).
 
@@ -52,16 +53,20 @@ Not run automatically today: a dependency vulnerability scan in CI, a fuzzing
 job, a dependency-review check on pull requests, and any test with a live AI
 model for prompt-injection behaviour (the routing tests in
 `tests/test_tool_routing.py` need API keys and are skipped without them).
-Maintainers can scan dependencies by hand with `pip-audit -r requirements.txt`.
+Maintainers can scan locked dependencies by hand with `uv export --frozen --no-dev | pip-audit -r /dev/stdin`.
 
 ## Dependency updates
 
-- Runtime dependencies are `fastmcp`, `pydantic` and `pyyaml`, each with an upper
-  major bound (`pyproject.toml`). There is **no lock file**, so installs and CI
-  resolve the newest versions inside those ranges.
-- Dependabot opens weekly update pull requests for pip and GitHub Actions
-  (`.github/dependabot.yml`), and Dependabot security updates and secret scanning
-  with push protection are enabled on the repository.
+- `pyproject.toml` is the canonical dependency manifest: runtime dependencies
+  (`fastmcp`, `pydantic`, `pyyaml`) and optional extras (`encryption`, `sync`)
+  keep compatibility ranges so downstream installs remain composable, while
+  development tooling lives in `[dependency-groups].dev`.
+- `uv.lock` is the tracked, cross-platform lockfile pinning exact versions and
+  SHA-256 hashes for runtime, optional, and development dependencies. CI and
+  release workflows install with `uv sync --frozen` and enforce `uv lock --check`.
+- Dependabot opens weekly update pull requests for Python dependencies and
+  GitHub Actions (`.github/dependabot.yml`), and Dependabot security updates and
+  secret scanning with push protection are enabled on the repository.
 - Review an update's changelog before merging; for `fastmcp` re-run the full
   suite, since tool registration and error masking depend on it.
 - Python 3.10 reached end of life in 2026 but is still in the CI matrix and

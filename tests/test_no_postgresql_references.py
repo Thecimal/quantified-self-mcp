@@ -61,14 +61,19 @@ def test_no_postgresql_references_in_tracked_files() -> None:
 
 def test_no_postgresql_dependencies_declared() -> None:
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for requirements_file in ("requirements.txt", "requirements-dev.txt"):
-        contents = (REPO_ROOT / requirements_file).read_text(encoding="utf-8")
-        assert not _POSTGRES_PATTERNS.search(contents), (
-            f"{requirements_file} must not declare a PostgreSQL dependency"
-        )
     assert not _POSTGRES_PATTERNS.search(pyproject), (
         "pyproject.toml must not declare a PostgreSQL dependency"
     )
+    uv_lock = REPO_ROOT / "uv.lock"
+    if uv_lock.is_file():
+        assert not _POSTGRES_PATTERNS.search(uv_lock.read_text(encoding="utf-8")), (
+            "uv.lock must not resolve a PostgreSQL dependency"
+        )
+    for requirements_file in sorted(REPO_ROOT.glob("requirements*.txt")):
+        contents = requirements_file.read_text(encoding="utf-8")
+        assert not _POSTGRES_PATTERNS.search(contents), (
+            f"{requirements_file.name} must not declare a PostgreSQL dependency"
+        )
 
 
 def test_no_postgresql_connection_strings() -> None:

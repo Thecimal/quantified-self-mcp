@@ -55,7 +55,7 @@ def _clean_env(db_path: Path) -> dict[str, str]:
 
 def _build_wheel(work: Path) -> Path:
     if importlib.util.find_spec("build") is None:
-        pytest.skip("the 'build' package is not installed (pip install -r requirements-dev.txt)")
+        pytest.skip("the 'build' package is not installed (run `uv sync`)")
     # Build from a copy so the checkout never gains build/ or *.egg-info side effects.
     src = work / "src"
     shutil.copytree(

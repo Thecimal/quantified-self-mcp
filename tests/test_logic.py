@@ -819,8 +819,9 @@ def test_readonly_connection_actually_blocks_writes(tmp_path):
 # Database encryption (#24)
 # ---------------------------------------------------------------------------
 #
-# These exercise the real sqlcipher3 package (a dev-only dependency — see
-# requirements-dev.txt) rather than mocking it, so a real incompatibility
+# These exercise the real sqlcipher3 package (an optional extra — see
+# [project.optional-dependencies].encryption in pyproject.toml) rather than
+# mocking it, so a real incompatibility
 # between sqlite3 and sqlcipher3 (like the Row-class one connect_writable
 # and readonly_connection both have to work around) would actually be
 # caught here. Skipped rather than failed if that optional package isn't

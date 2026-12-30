@@ -29,22 +29,28 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+
+      - name: Verify lockfile is up to date
+        run: uv lock --check
+
       - name: Install dependencies
-        run: pip install -r requirements-dev.txt
+        run: uv sync --frozen --extra encryption --python "${{ matrix.python-version }}"
 
       - name: Lint with ruff
-        run: ruff check .
+        run: uv run --no-sync ruff check .
 
       - name: Type check with mypy
-        run: mypy .
+        run: uv run --no-sync mypy .
 
       - name: Run test suite with coverage
-        run: pytest --cov=. --cov-report=xml tests/ qs_evidence/tests -v
+        run: uv run --no-sync pytest --cov=. --cov-report=xml tests/ qs_evidence/tests -v
 
       - name: Test database initialization from the checkout
         run: |
-          python init_db.py sample_data/health_sample.csv
-          python -c "
+          uv run --no-sync python init_db.py sample_data/health_sample.csv
+          uv run --no-sync python -c "
           import sqlite3
           conn = sqlite3.connect('data/health.db')
           count = conn.execute('SELECT COUNT(*) FROM daily_metrics').fetchone()[0]
@@ -53,13 +59,13 @@ jobs:
           "
 
       - name: Build wheel
-        run: python -m build --wheel
+        run: uv run --no-sync python -m build --wheel
 
       - name: Verify wheel in a clean venv outside the repository
         # Installs the built wheel into a fresh venv, runs from a temp directory with
         # `python -I`, then checks imports/resources, CLI --help/--version, database
         # initialization and a real JSON-RPC initialize handshake against the installed server.
-        run: python scripts/verify_wheel_install.py dist/*.whl sample_data/health_sample.csv
+        run: uv run --no-sync python scripts/verify_wheel_install.py dist/*.whl sample_data/health_sample.csv
 
   test:
     name: test

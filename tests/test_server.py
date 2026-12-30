@@ -1,8 +1,8 @@
 """
 Integration tests for the MCP tools in server.py.
 
-Unlike test_logic.py, these need fastmcp installed (it's in
-requirements.txt, and requirements-dev.txt pulls that in). Each test gets
+Unlike test_logic.py, these need fastmcp installed (declared in
+pyproject.toml and installed via `uv sync`). Each test gets
 its own throwaway database via the health_db fixture, so tests never
 touch ./data/health.db or affect each other.
 """
