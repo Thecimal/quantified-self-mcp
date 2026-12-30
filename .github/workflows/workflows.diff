@@ -1,0 +1,151 @@
+diff -ru quantified-self-mcp-orig/.github/workflows/bandit.yml quantified-self-mcp/.github/workflows/bandit.yml
+--- quantified-self-mcp-orig/.github/workflows/bandit.yml	2026-12-29 23:33:47.356290237 +0000
++++ quantified-self-mcp/.github/workflows/bandit.yml	2026-12-29 23:33:10.238507025 +0000
+@@ -29,7 +29,7 @@
+ 
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+       - name: Bandit Scan
+         uses: shundor/python-bandit-scan@ab1d87dfccc5a0ffab88be3aaac6ffe35c10d6cd
+         with: # optional arguments
+diff -ru quantified-self-mcp-orig/.github/workflows/ci.yml quantified-self-mcp/.github/workflows/ci.yml
+--- quantified-self-mcp-orig/.github/workflows/ci.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/ci.yml	2026-12-29 23:33:10.241968907 +0000
+@@ -22,10 +22,10 @@
+         python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+ 
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+ 
+       - name: Set up Python ${{ matrix.python-version }}
+-        uses: actions/setup-python@v5
++        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+         with:
+           python-version: ${{ matrix.python-version }}
+ 
+diff -ru quantified-self-mcp-orig/.github/workflows/codeql.yml quantified-self-mcp/.github/workflows/codeql.yml
+--- quantified-self-mcp-orig/.github/workflows/codeql.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/codeql.yml	2026-12-29 23:33:15.798670891 +0000
+@@ -24,17 +24,17 @@
+ 
+     steps:
+     - name: Checkout repository
+-      uses: actions/checkout@v4
++      uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+ 
+     - name: Initialize CodeQL
+-      uses: github/codeql-action/init@v4
++      uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+       with:
+         languages: ${{ matrix.language }}
+ 
+     - name: Autobuild
+-      uses: github/codeql-action/autobuild@v4
++      uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+ 
+     - name: Perform CodeQL Analysis
+-      uses: github/codeql-action/analyze@v4
++      uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+       with:
+         category: "/language:${{matrix.language}}"
+diff -ru quantified-self-mcp-orig/.github/workflows/gitleaks.yml quantified-self-mcp/.github/workflows/gitleaks.yml
+--- quantified-self-mcp-orig/.github/workflows/gitleaks.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/gitleaks.yml	2026-12-29 23:33:15.800966694 +0000
+@@ -13,11 +13,11 @@
+     name: Scan for secrets
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+         with:
+           fetch-depth: 0
+ 
+       - name: Scan repository
+-        uses: gitleaks/gitleaks-action@v2
++        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+         env:
+           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+diff -ru quantified-self-mcp-orig/.github/workflows/osv-scanner.yml quantified-self-mcp/.github/workflows/osv-scanner.yml
+--- quantified-self-mcp-orig/.github/workflows/osv-scanner.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/osv-scanner.yml	2026-12-29 23:33:41.489410455 +0000
+@@ -30,7 +30,7 @@
+ jobs:
+   scan-scheduled:
+     if: ${{ github.event_name == 'push' || github.event_name == 'schedule' }}
+-    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@1f1242919d8a60496dd1874b24b62b2370ed4c78" # v1.7.1
++    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428" # v2.8.1
+     with:
+       # Example of specifying custom arguments
+       scan-args: |-
+@@ -39,7 +39,7 @@
+         ./
+   scan-pr:
+     if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+-    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@1f1242919d8a60496dd1874b24b62b2370ed4c78" # v1.7.1
++    uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@b063649de1d90608953d3544d68935524358a428" # v2.8.1
+     with:
+       # Example of specifying custom arguments
+       scan-args: |-
+diff -ru quantified-self-mcp-orig/.github/workflows/publish-mcp.yml quantified-self-mcp/.github/workflows/publish-mcp.yml
+--- quantified-self-mcp-orig/.github/workflows/publish-mcp.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/publish-mcp.yml	2026-12-29 23:33:10.233833372 +0000
+@@ -9,7 +9,7 @@
+     permissions:
+       id-token: write
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+ 
+       - name: Install cosign
+         uses: sigstore/cosign-installer@v4.1.4
+diff -ru quantified-self-mcp-orig/.github/workflows/publish.yml quantified-self-mcp/.github/workflows/publish.yml
+--- quantified-self-mcp-orig/.github/workflows/publish.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/publish.yml	2026-12-29 23:33:10.243182035 +0000
+@@ -10,9 +10,9 @@
+   verify-tag:
+     runs-on: ubuntu-latest
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+ 
+-      - uses: actions/setup-python@v5
++      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+         with:
+           python-version: "3.12"
+ 
+@@ -31,9 +31,9 @@
+     permissions:
+       id-token: write
+     steps:
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+ 
+-      - uses: actions/setup-python@v5
++      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+         with:
+           python-version: "3.12"
+ 
+diff -ru quantified-self-mcp-orig/.github/workflows/semgrep.yml quantified-self-mcp/.github/workflows/semgrep.yml
+--- quantified-self-mcp-orig/.github/workflows/semgrep.yml	2026-12-29 23:33:47.356543340 +0000
++++ quantified-self-mcp/.github/workflows/semgrep.yml	2026-12-29 23:33:15.799814650 +0000
+@@ -32,7 +32,7 @@
+     runs-on: ubuntu-latest
+     steps:
+       # Checkout project source
+-      - uses: actions/checkout@v4
++      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+ 
+       # Scan code using project's configuration on https://semgrep.dev/manage
+       - uses: returntocorp/semgrep-action@fcd5ab7459e8d91cb1777481980d1b18b4fc6735
+@@ -43,7 +43,7 @@
+ 
+       # Upload SARIF file generated in previous step
+       - name: Upload SARIF file
+-        uses: github/codeql-action/upload-sarif@v3
++        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+         with:
+           sarif_file: semgrep.sarif
+         if: always()

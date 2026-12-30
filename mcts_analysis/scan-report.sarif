@@ -1,0 +1,78 @@
+{
+  "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "MCTS",
+          "informationUri": "https://github.com/MCP-Audit/MCTS",
+          "version": "0.1.4",
+          "rules": [
+            {
+              "id": "compliance-no-findings",
+              "name": "No scorable findings recorded",
+              "shortDescription": {
+                "text": "No scorable findings recorded"
+              },
+              "fullDescription": {
+                "text": "Scan completed without security findings \u2014 verify discovery scope."
+              },
+              "helpUri": "https://github.com/MCP-Audit/MCTS",
+              "properties": {
+                "analyzer": "compliance",
+                "technique_id": null,
+                "security-severity": "2.0"
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "compliance-no-findings",
+          "level": "note",
+          "message": {
+            "text": "Scan completed without security findings \u2014 verify discovery scope."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "."
+                },
+                "region": {
+                  "startLine": 1
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "low",
+            "analyzer": "compliance",
+            "recommendation": "Confirm the target contains MCP tool definitions.",
+            "confidence": 1.0
+          }
+        }
+      ],
+      "properties": {
+        "target": ".",
+        "securityScore": 100,
+        "riskIndex": 0,
+        "mcts/scanMode": "repository",
+        "mcts/scoreBreakdown": {
+          "mcp_surface": 100,
+          "supply_chain": 100,
+          "dependency_hygiene": 100,
+          "composite": 100
+        },
+        "mcts/toolDiscoveryNotice": "Static scan \u2014 MCP server was not started; tools/list was not called. For tool names and schemas use --live --i-understand-live-risk, --snapshot, or scan an entrypoint file.",
+        "mcts/scoreV2": {
+          "absoluteRisk": 0,
+          "securityScore": 100,
+          "riskLevel": "low"
+        }
+      }
+    }
+  ]
+}

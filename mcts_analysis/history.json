@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "scanned_at": "2026-12-30T00:06:34.085875+00:00",
+      "target": "/run/media/thecimal/DATA/Downloads/quantified-self-mcp",
+      "scoring_version": "both",
+      "score": 46,
+      "findings_total": 13,
+      "critical": 0,
+      "high": 0,
+      "absolute_risk": 312,
+      "security_score": 36,
+      "risk_level": "critical"
+    },
+    {
+      "scanned_at": "2026-12-30T00:07:57.607786+00:00",
+      "target": "/run/media/thecimal/DATA/Downloads/quantified-self-mcp",
+      "scoring_version": "both",
+      "score": 46,
+      "findings_total": 13,
+      "critical": 0,
+      "high": 0,
+      "absolute_risk": 312,
+      "security_score": 36,
+      "risk_level": "critical"
+    },
+    {
+      "scanned_at": "2026-12-30T00:08:10.518759+00:00",
+      "target": "/run/media/thecimal/DATA/Downloads/quantified-self-mcp",
+      "scoring_version": "both",
+      "score": 46,
+      "findings_total": 13,
+      "critical": 0,
+      "high": 0,
+      "absolute_risk": 312,
+      "security_score": 36,
+      "risk_level": "critical"
+    },
+    {
+      "scanned_at": "2026-12-30T00:11:24.857045+00:00",
+      "target": "/run/media/thecimal/DATA/Downloads/quantified-self-mcp",
+      "scoring_version": "both",
+      "score": 46,
+      "findings_total": 13,
+      "critical": 0,
+      "high": 0,
+      "absolute_risk": 312,
+      "security_score": 36,
+      "risk_level": "critical"
+    },
+    {
+      "scanned_at": "2026-12-30T00:14:55.188707+00:00",
+      "target": "/run/media/thecimal/DATA/Downloads/quantified-self-mcp",
+      "scoring_version": "both",
+      "score": 100,
+      "findings_total": 1,
+      "critical": 0,
+      "high": 0,
+      "absolute_risk": 0,
+      "security_score": 100,
+      "risk_level": "low"
+    }
+  ]
+}

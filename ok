@@ -1,0 +1,44 @@
+
+[34mΔ README.md[0m
+[34m─────────────────────────────────────────────────────────────────────────────────────────────────────────────────[0m
+
+[34m─────[0m[34m┐[0m
+[34m•[0m [34m2[0m: [34m│[0m
+[34m─────[0m[34m┘[0m
+[34m[38;2;68;68;68m  2 [34m⋮[38;2;68;68;68m  2 [34m│[0m
+[34m[38;2;68;68;68m  3 [34m⋮[38;2;68;68;68m  3 [34m│[38;2;137;221;255m#[38;2;115;218;202m [38;2;192;202;245mQuantified Self MCP[0m
+[34m[38;2;68;68;68m  4 [34m⋮[38;2;68;68;68m  4 [34m│[0m
+[34m[38;5;88m  5 [34m⋮[38;5;28m    [34m│[0m[48;2;63;0;1m**Local SQLite health storage, Python analytics, and an MCP server — with source provenance and data-quality caveats.**[0m[48;2;63;0;1m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m  5 [34m│[48;2;0;40;0;38;2;192;202;245m**Evidence-aware AI access to your personal health data — local storage, deterministic analytics, and claim-tier caveats so an AI agent can't present weak or incomplete data as a strong conclusion.**[0m[48;2;0;40;0m[0K[0m
+[34m[38;2;68;68;68m  6 [34m⋮[38;2;68;68;68m  6 [34m│[0m
+[34m[38;5;88m  7 [34m⋮[38;5;28m    [34m│[0m[48;2;63;0;1mA local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.[0m[48;2;63;0;1m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m  7 [34m│[48;2;0;40;0;38;2;154;165;206mA local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). [48;2;0;96;0mEvery analytical result carries source provenance, coverage/gap checks, and a [38;2;137;221;255m`[38;2;154;165;206mClaimEvidence[38;2;137;221;255m`[38;2;154;165;206m tier — not just a number. [48;2;0;40;0mKeep storage and math on your machine, use [38;2;192;202;245m**LM Studio / Ollama**[38;2;154;165;206m for local inference or con[0m[48;2;0;40;0mnect **Claude Desktop / Cursor / Windsurf** with field-level redaction.[0m[48;2;0;40;0m[0K[0m
+[34m[38;2;68;68;68m  8 [34m⋮[38;2;68;68;68m  8 [34m│[0m
+[34m[38;2;68;68;68m  9 [34m⋮[38;2;68;68;68m  9 [34m│[38;2;86;95;137m<!-- mcp-name: io.github.Thecimal/quantified-self-mcp -->[0m
+[34m[38;2;68;68;68m 10 [34m⋮[38;2;68;68;68m 10 [34m│[0m
+
+[34m────────────────────────────────────────────────────────────────────────────────────────[0m[34m┐[0m
+[34m•[0m [34m221[0m:[38;2;154;165;206m Quantified Self MCP ships with 20 specialized tools spanning raw measurements, l [0m[34m│[0m
+[34m────────────────────────────────────────────────────────────────────────────────────────[0m[34m┘[0m
+[34m[38;2;68;68;68m 221[34m⋮[38;2;68;68;68m 221[34m│[38;2;154;165;206m                         Local SQLite (health.db)[0m
+[34m[38;2;68;68;68m 222[34m⋮[38;2;68;68;68m 222[34m│[38;2;137;221;255m```[0m
+[34m[38;2;68;68;68m 223[34m⋮[38;2;68;68;68m 223[34m│[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 224[34m│[48;2;0;40;0;38;2;154;165;206m### Integration Validation Maturity[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 225[34m│[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 226[34m│[48;2;0;40;0;38;2;154;165;206mEvery adapter below is exercised by the test suite, but **only against synthetic or vendor-documentation fixtures in `sample_data/`** — none has yet been validated against a real exported file or a live account. Treat "works in tests" and "works on your real export" as separate claims until noted otherwise:[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 227[34m│[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 228[34m│[48;2;0;40;0;38;2;154;165;206m| Integration | Import format | Validation status | Notes |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 229[34m│[48;2;0;40;0;38;2;154;165;206m| :--- | :--- | :--- | :--- |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 230[34m│[48;2;0;40;0;38;2;154;165;206m| **Apple Health** | `.zip` / `export.xml` | 🧪 Synthetic/fixture-tested | Stream-parsed via `iterparse`; tests use a generated `export.xml`, not a real device export |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 231[34m│[48;2;0;40;0;38;2;154;165;206m| **Health Auto Export** | JSON | 🧪 Synthetic/fixture-tested | Tested against `sample_data/health_auto_export_sample.json` |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 232[34m│[48;2;0;40;0;38;2;154;165;206m| **Garmin Connect** | GDPR JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/garmin_sample.json`; binary `.fit` not parsed; real-account validation wanted (see Contributing) |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 233[34m│[48;2;0;40;0;38;2;154;165;206m| **Fitbit** | Google Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against `sample_data/fitbit_sample.json`; real-account validation wanted (see Contributing) |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 234[34m│[48;2;0;40;0;38;2;154;165;206m| **Oura** | API v2 JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures, not the live Oura API |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 235[34m│[48;2;0;40;0;38;2;154;165;206m| **Health Connect** | JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 236[34m│[48;2;0;40;0;38;2;154;165;206m| **Google Fit** | Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 237[34m│[48;2;0;40;0;38;2;154;165;206m| **WHOOP** | Developer API v2 JSON | 🧪 Synthetic/fixture-tested, explicitly unverified | Written from WHOOP's published API docs; **not tried against a real account** ([docs/importing.md](docs/importing.md)) |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 238[34m│[48;2;0;40;0;38;2;154;165;206m| **CSV** | Generic tabular | ➖ N/A (no vendor format to validate) | Correctness depends on your own column mapping, not adapter parsing |[0m[48;2;0;40;0m[0K[0m
+[34m[38;5;88m    [34m⋮[38;5;28m 239[34m│[0m[48;2;0;40;0m[0K[0m
+[34m[38;2;68;68;68m 224[34m⋮[38;2;68;68;68m 240[34m│[38;2;154;165;206m### Metrics Supported Out of the Box[0m
+[34m[38;2;68;68;68m 225[34m⋮[38;2;68;68;68m 241[34m│[0m
+[34m[38;2;68;68;68m 226[34m⋮[38;2;68;68;68m 242[34m│[38;2;154;165;206m| Metric | Category | Standard Unit | Notes |[0m
