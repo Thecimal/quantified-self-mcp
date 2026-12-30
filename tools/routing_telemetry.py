@@ -105,7 +105,7 @@ class RoutingTelemetryMiddleware(Middleware):
         with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(entry, separators=(",", ":")) + "\n")
 
-    async def on_call_tool(self, context, call_next):  # type: ignore[no-untyped-def]
+    async def on_call_tool(self, context: Any, call_next: Any) -> Any:
         tool = str(getattr(context.message, "name", "unknown"))
         started = time.monotonic()
         try:

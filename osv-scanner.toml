@@ -1,0 +1,12 @@
+# Accepted residual risk for dnspython 2.8.0 on Python 3.10 (see CHANGELOG.md).
+# Python >= 3.11 resolves dnspython 2.9.2; no dnspython >= 2.9.0 supports Python 3.10.
+
+[[IgnoredVulns]]
+id = "GHSA-45c3-73f7-pv4m"
+ignoreUntil = 2027-06-30
+reason = "dnspython 2.8.0 is only resolved on Python 3.10 (Python >=3.11 uses 2.9.2); no patched dnspython >=2.9.0 supports Python 3.10. Accepted residual risk documented in CHANGELOG.md."
+
+[[IgnoredVulns]]
+id = "GHSA-vvf4-9x63-8xvv"
+ignoreUntil = 2027-06-30
+reason = "dnspython 2.8.0 is only resolved on Python 3.10 (Python >=3.11 uses 2.9.2); no patched dnspython >=2.9.0 supports Python 3.10. Accepted residual risk documented in CHANGELOG.md."

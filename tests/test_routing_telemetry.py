@@ -13,7 +13,7 @@ from fastmcp import Client, FastMCP
 
 from tools.routing_telemetry import RoutingTelemetryMiddleware
 
-SECRET = "weight_kg-2031-01-07-SECRET"
+SENTINEL = "weight_kg-2031-01-07-SENTINEL"
 
 
 def _server(logger, jsonl_path=None):
@@ -82,13 +82,13 @@ def test_arguments_and_error_text_are_never_logged(tmp_path, caplog):
     with caplog.at_level(logging.INFO):
         _run(
             _server(logging.getLogger("t3"), log),
-            [("get_metric_history", {"metric": SECRET}), ("boom", {"x": SECRET})],
+            [("get_metric_history", {"metric": SENTINEL}), ("boom", {"x": SENTINEL})],
         )
     # Only this middleware's own output is under test; FastMCP logs a failing tool's traceback itself.
     ours = "\n".join(r.getMessage() for r in caplog.records if r.name == "t3")
     assert "tool_call tool=boom" in ours
     blob = log.read_text() + ours
-    assert SECRET not in blob
+    assert SENTINEL not in blob
     assert "internal detail" not in blob
     rows = _lines(log)
     assert rows[1]["tool"] == "boom" and rows[1]["ok"] is False
