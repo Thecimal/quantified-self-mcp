@@ -82,13 +82,18 @@ sync = ["keyring>=24,<27"]
 [dependency-groups]
 # Development and CI tooling. Locked in uv.lock; installed via `uv sync`
 # (add `--extra encryption` on Linux x86_64 to run real SQLCipher tests).
+# `pre-commit` is intentionally not listed here: on Python 3.10 its `virtualenv` dependency
+# pulls in the last filelock release that still supports 3.10 (filelock 4.1.0), which carries
+# numerous advisories with no 3.10-compatible fix available upstream (every patched filelock
+# release requires Python >=3.11). `.pre-commit-config.yaml` still works for anyone who installs
+# `pre-commit` separately (`pipx install pre-commit` or `uv tool install pre-commit`); it is just
+# not part of this project's locked, `uv sync`-installed dependency set.
 dev = [
     "pytest>=9.2.0,<10.0",
     "pytest-asyncio>=1.5.0,<2.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.8,<0.18",
     "mypy>=2.5.0",
-    "pre-commit>=4.6.2",
     "types-PyYAML>=6.0.12.20261206",
     "build>=1.6.1",
 ]
