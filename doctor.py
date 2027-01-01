@@ -70,10 +70,10 @@ def client_config(command: str, db_path: Path) -> dict:
 def check_python(report: Report) -> None:
     # Reachable despite requires-python: `python3 doctor.py` from an interpreter pip never touched.
     version = f"Python {sys.version_info.major}.{sys.version_info.minor}"
-    if sys.version_info >= (3, 10):  # noqa: UP036
+    if sys.version_info >= (3, 11):  # noqa: UP036
         report.passed(f"{version} is supported")
     else:
-        report.fail(f"{version} is too old", "Install Python 3.10 or newer")
+        report.fail(f"{version} is too old", "Install Python 3.11 or newer")
 
 
 def check_dependencies(report: Report) -> None:

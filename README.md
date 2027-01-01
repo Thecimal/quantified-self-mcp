@@ -53,7 +53,7 @@ uv tool install quantified-self-mcp
 ```
 
 If the commands below are then "not found", run `uv tool update-shell` and open a new terminal. With pip instead
-(Python 3.10+), inside a virtual environment: `pip install quantified-self-mcp`.
+(Python 3.11+), inside a virtual environment: `pip install quantified-self-mcp`.
 
 ### 2. Create a demo database
 

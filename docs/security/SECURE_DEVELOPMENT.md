@@ -45,7 +45,7 @@ uv run --no-sync python -m pytest tests/ qs_evidence/tests
 ```
 
 Use `python -m pytest` for single files (bare `pytest tests/x.py` cannot import
-the repository's modules). CI runs the suite on Python 3.10 to 3.14
+the repository's modules). CI runs the suite on Python 3.11 to 3.14
 (`.github/workflows/ci.yml`) and CodeQL runs on every push, pull request and
 weekly (`.github/workflows/codeql.yml`).
 
@@ -69,8 +69,8 @@ Maintainers can scan locked dependencies by hand with `uv export --frozen --no-d
   secret scanning with push protection are enabled on the repository.
 - Review an update's changelog before merging; for `fastmcp` re-run the full
   suite, since tool registration and error masking depend on it.
-- Python 3.10 reached end of life in 2026 but is still in the CI matrix and
-  `requires-python`; decide when to drop it.
+- Python 3.10 support was dropped after its end of life, so that the patched
+  `dnspython` (which requires Python 3.11) can be required.
 
 ## Release integrity
 
