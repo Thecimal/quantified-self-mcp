@@ -23,12 +23,9 @@ Hosted deployments that run `server:app` need the variable too, or they will not
   local git hooks in `.pre-commit-config.yaml` can still install `pre-commit` separately (e.g. `uv tool install
   pre-commit` or `pipx install pre-commit`) — it just isn't part of this project's locked, `uv sync`-installed
   toolchain anymore.
-- **`dnspython` 2 advisories (CVE-2026-114605, CVE-2026-128089) remain unresolved on Python 3.10.** `dnspython` is a
-  real runtime dependency (`fastmcp` → `fastmcp-slim[client]` → `email-validator` → `dnspython`), already resolved
-  to the patched `2.9.2` on Python ≥3.11. No `dnspython` release ≥2.9.0 supports Python 3.10 (confirmed against
-  PyPI release metadata), and `2.8.0` is the newest version compatible with the project's `requires-python = ">=3.10"`
-  floor. Fully resolving this requires dropping Python 3.10 support; until that decision is made (see
-  `docs/security/SECURE_DEVELOPMENT.md`), this is an accepted residual risk limited to the Python 3.10 environment.
+- **Fixed two `dnspython` advisories (CVE-2026-114605, CVE-2026-128089).** Breaking: Python 3.10 is no longer
+  supported, because the patched `dnspython` requires Python 3.11. `dnspython>=2.9.2` is now a declared minimum.
+  Releases up to 0.13.0 installed on Python 3.10 still resolve the vulnerable `2.8.0`; upgrade Python to 3.11+.
 
 ### Fixed
 

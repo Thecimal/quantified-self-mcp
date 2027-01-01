@@ -7,7 +7,7 @@ name = "quantified-self-mcp"
 version = "0.13.0"
 description = "Local-first MCP server for Apple Health, Garmin, Fitbit, Oura, WHOOP and Health Connect data, with live sync and evidence-aware analytics"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {file = "LICENSE"}
 
 authors = [
@@ -49,7 +49,6 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Topic :: Utilities",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -58,6 +57,8 @@ classifiers = [
 
 dependencies = [
     "fastmcp>=4.0.3,<5.0",
+    # Security floor (CVE-2026-114605, CVE-2026-128089); arrives via fastmcp -> email-validator.
+    "dnspython>=2.9.2",
     "pydantic>=2.13.5,<3.0",
     "pyyaml>=6.0,<7.0",
 ]
@@ -82,10 +83,8 @@ sync = ["keyring>=24,<27"]
 [dependency-groups]
 # Development and CI tooling. Locked in uv.lock; installed via `uv sync`
 # (add `--extra encryption` on Linux x86_64 to run real SQLCipher tests).
-# `pre-commit` is intentionally not listed here: on Python 3.10 its `virtualenv` dependency
-# pulls in the last filelock release that still supports 3.10 (filelock 4.1.0), which carries
-# numerous advisories with no 3.10-compatible fix available upstream (every patched filelock
-# release requires Python >=3.11). `.pre-commit-config.yaml` still works for anyone who installs
+# `pre-commit` is intentionally not listed here: CI never invokes it. `.pre-commit-config.yaml`
+# still works for anyone who installs
 # `pre-commit` separately (`pipx install pre-commit` or `uv tool install pre-commit`); it is just
 # not part of this project's locked, `uv sync`-installed dependency set.
 dev = [
@@ -152,9 +151,11 @@ select = [
     "UP",
     "B",
 ]
+# Py3.11 rewrites, deferred to keep the security change small (UP042 would change str() output).
+ignore = ["UP017", "UP042"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 warn_return_any = false
 warn_unused_configs = true
 disallow_untyped_defs = false
