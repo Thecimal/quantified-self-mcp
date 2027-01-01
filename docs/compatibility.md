@@ -18,20 +18,20 @@ A 🧪 does **not** mean the value has been checked against a real export — on
 validation are tracked separately on purpose: see the README section linked above.
 
 Columns: **AH** = Apple Health, **HC** = Health Connect, **GFit** = Google Fit, **HAE** = Health Auto Export,
-**HSave** = HealthSave, **CSV** = the generic manual/tabular format (`--source csv`, also used by
-`log_daily_metric` / `log_measurement`).
+**HSave** = HealthSave, **OHoop** = OpenHoop, **CSV** = the generic manual/tabular format (`--source csv`, also
+used by `log_daily_metric` / `log_measurement`).
 
-| Metric (unit)             | AH  | HC  | WHOOP | Oura | GFit | Fitbit | Garmin | HAE  | HSave | CSV |
-|----------------------------|-----|-----|-------|------|------|--------|--------|------|-------|-----|
-| Steps (count)              | 🧪  | 🧪  | ❌    | 🧪   | 🧪   | 🔬[^steps]   | 🧪  | 🧪   | 🧪    | 🧪  |
-| Sleep (hours)               | 🧪  | 🧪  | 🧪    | 🧪   | 🧪   | 🔬[^sleep]   | 🧪  | 🧪   | 🧪    | 🧪  |
-| Resting HR (bpm)            | 🧪  | 🧪  | 🧪    | 🧪   | ❌   | 🔬[^rhr]     | 🧪  | 🧪   | 🧪    | 🧪  |
-| Heart rate (bpm)            | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🔬[^hr]      | 🧪  | 🧪   | 🧪    | 🧪  |
-| HRV (ms)                    | 🧪  | 🧪  | 🧪    | 🧪   | ❌   | 🧪           | 🧪  | 🧪   | 🧪    | 🧪  |
-| Weight (kg)                 | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🧪           | 🧪  | 🧪   | 🧪    | 🧪  |
-| Workouts (minutes)          | 🧪  | 🧪  | 🧪    | 🧪   | 🧪   | 🔬[^workout] | 🧪  | 🧪   | 🧪    | 🧪  |
-| Mood (1-10)                 | ❌  | ❌  | ❌    | ❌   | ❌   | ❌           | ❌  | ❌   | ❌    | 🧪  |
-| Water (mL)                  | 🧪  | ❌  | ❌    | ❌   | 🧪   | ❌           | ❌  | 🧪   | 🧪    | 🧪  |
+| Metric (unit)             | AH  | HC  | WHOOP | Oura | GFit | Fitbit | Garmin | HAE  | HSave | OHoop | CSV |
+|----------------------------|-----|-----|-------|------|------|--------|--------|------|-------|-------|-----|
+| Steps (count)              | 🧪  | 🧪  | ❌    | 🧪   | 🧪   | 🔬[^steps]   | 🧪  | 🧪   | 🧪    | 🧪    | 🧪  |
+| Sleep (hours)               | 🧪  | 🧪  | 🧪    | 🧪   | 🧪   | 🔬[^sleep]   | 🧪  | 🧪   | 🧪    | 🧪    | 🧪  |
+| Resting HR (bpm)            | 🧪  | 🧪  | 🧪    | 🧪   | ❌   | 🔬[^rhr]     | 🧪  | 🧪   | 🧪    | 🧪    | 🧪  |
+| Heart rate (bpm)            | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🔬[^hr]      | 🧪  | 🧪   | 🧪    | ❌    | 🧪  |
+| HRV (ms)                    | 🧪  | 🧪  | 🧪    | 🧪   | ❌   | 🧪           | 🧪  | 🧪   | 🧪    | 🧪    | 🧪  |
+| Weight (kg)                 | 🧪  | 🧪  | ❌    | ❌   | 🧪   | 🧪           | 🧪  | 🧪   | 🧪    | ❌    | 🧪  |
+| Workouts (minutes)          | 🧪  | 🧪  | 🧪    | 🧪   | 🧪   | 🔬[^workout] | 🧪  | 🧪   | 🧪    | ❌    | 🧪  |
+| Mood (1-10)                 | ❌  | ❌  | ❌    | ❌   | ❌   | ❌           | ❌  | ❌   | ❌    | ❌    | 🧪  |
+| Water (mL)                  | 🧪  | ❌  | ❌    | ❌   | 🧪   | ❌           | ❌  | 🧪   | 🧪    | ❌    | 🧪  |
 
 [^steps]: Exact for every participant-day in PMData except up to 3 where Fitbit's own export repeats a minute with conflicting step counts (summed as given, excluded only from the exact-match assertion). See Evidence below.
 [^sleep]: Exact, after the fix (pinned by this test) for repeated sleep logs being counted twice. See Evidence below.
@@ -85,6 +85,9 @@ Each 🔬 and 🧩 call above, and the exact-value fixture assertions behind the
   unit, timestamp and source through the adapter, the `measurements` table and the `daily_metrics` projection).
 - **HealthSave:** `tests/test_healthsave_adapter.py::test_healthsave_csv_sample_keeps_day_totals_and_prefers_workouts`
   asserts all eight metrics it supports from one fixture (`sample_data/healthsave_sample.csv`).
+- **OpenHoop:** `tests/test_openhoop_adapter.py::test_openhoop_sample_maps_four_metrics_and_reports_the_rest` asserts
+  the four metrics it supports from `sample_data/openhoop_sample.json`, a file OpenHoop's CLI made from its simulated
+  band. The export holds no continuous heart rate, weight, workout minutes, mood or water.
 - **CSV:** `tests/test_init_db.py::test_read_csv_recognizes_each_documented_alias` parametrizes over every
   documented column (including `heart_rate`, `hrv_ms`, `water_ml`, `mood`), reads each through `_read_csv`, and
   asserts the value comes through; `sample_data/health_sample.csv` plus `tests/test_init_db.py`'s aggregation
@@ -98,7 +101,8 @@ Each 🔬 and 🧩 call above, and the exact-value fixture assertions behind the
   `test_garmin_rmssd_field_is_rmssd_and_field_precedence_is_unchanged`,
   `test_fitbit_rmssd_fields_are_rmssd_and_a_bare_hrv_value_is_unknown`,
   `test_healthkit_exports_carry_sdnn` for Health Auto Export and HealthSave, which both write HealthKit's
-  `heart_rate_variability` field).
+  `heart_rate_variability` field). OpenHoop:
+  `tests/test_openhoop_adapter.py::test_openhoop_records_carry_their_provenance`.
 
 ## Notes
 

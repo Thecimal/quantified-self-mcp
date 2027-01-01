@@ -30,6 +30,13 @@ Hosted deployments that run `server:app` need the variable too, or they will not
   floor. Fully resolving this requires dropping Python 3.10 support; until that decision is made (see
   `docs/security/SECURE_DEVELOPMENT.md`), this is an accepted residual risk limited to the Python 3.10 environment.
 
+### Added
+
+- **OpenHoop day-export importer (`--source openhoop`, #95).** `adapt_openhoop` reads `openhoop_days.json` from
+  [OpenHoop](https://github.com/DarioDML/OpenHoop), an open source app for WHOOP 5.0 and MG bands. Steps, time asleep,
+  resting heart rate and HRV (RMSSD) are stored; the other ten metrics are counted as unsupported in `--report`. Tested
+  against `sample_data/openhoop_sample.json`, made by OpenHoop's CLI from a simulated band.
+
 ### Fixed
 
 - **A `daily_metrics` projection left behind by an interrupted write is now rebuilt (SEC-002).** Initialization

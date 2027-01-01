@@ -1,0 +1,315 @@
+{
+  "generated_at": "2027-01-01T19:15:30.278Z",
+  "app_version": "0.6.0",
+  "metrics": {
+    "readiness": {
+      "name": "Readiness",
+      "unit": "0 to 100",
+      "level": "C",
+      "meaning": "Last night's HRV, resting heart rate and sleep against your own earlier nights; 50 is a usual night."
+    },
+    "sleep_score": {
+      "name": "Sleep score",
+      "unit": "0 to 100",
+      "level": "B",
+      "meaning": "How well last night covered what you needed."
+    },
+    "load": {
+      "name": "Load",
+      "unit": "0 to 100",
+      "level": "B",
+      "meaning": "How hard your heart worked over the day."
+    },
+    "time_asleep": {
+      "name": "Time asleep",
+      "unit": "minutes",
+      "level": "B",
+      "meaning": "Time asleep in the main night, naps not counted."
+    },
+    "time_in_bed": {
+      "name": "Time in bed",
+      "unit": "minutes",
+      "level": "B",
+      "meaning": "Length of the main night, awake time included."
+    },
+    "sleep_need": {
+      "name": "Sleep need",
+      "unit": "minutes",
+      "level": "B",
+      "meaning": "How long you needed to sleep that night, with extra after short nights and hard days."
+    },
+    "sleep_debt": {
+      "name": "Sleep debt",
+      "unit": "minutes",
+      "level": "B",
+      "meaning": "Sleep you were still short after that night."
+    },
+    "hrv": {
+      "name": "HRV",
+      "unit": "ms",
+      "level": "B",
+      "meaning": "Variation between heartbeats during sleep (RMSSD); compare it with your own nights only."
+    },
+    "resting_heart_rate": {
+      "name": "Resting heart rate",
+      "unit": "bpm",
+      "level": "B",
+      "meaning": "Lowest 5-minute average heart rate during sleep."
+    },
+    "respiratory_rate": {
+      "name": "Respiratory rate",
+      "unit": "breaths per minute",
+      "level": "B",
+      "meaning": "Breathing rate during sleep."
+    },
+    "blood_oxygen": {
+      "name": "Blood oxygen",
+      "unit": "%",
+      "level": "A",
+      "meaning": "Average oxygen saturation during sleep, as the band reports it."
+    },
+    "skin_temperature": {
+      "name": "Skin temperature",
+      "unit": "°C",
+      "level": "A",
+      "meaning": "Average skin temperature during sleep."
+    },
+    "skin_temperature_change": {
+      "name": "Skin temperature change",
+      "unit": "°C",
+      "level": "A",
+      "meaning": "How much warmer or cooler your skin was than on your usual nights."
+    },
+    "steps": {
+      "name": "Steps",
+      "unit": "steps",
+      "level": "A",
+      "meaning": "Steps the band counted that day."
+    }
+  },
+  "days": [
+    {
+      "day": "2026-12-23",
+      "readiness": null,
+      "sleep_score": null,
+      "load": null,
+      "time_asleep": null,
+      "time_in_bed": null,
+      "sleep_need": null,
+      "sleep_debt": null,
+      "hrv": null,
+      "resting_heart_rate": null,
+      "respiratory_rate": null,
+      "blood_oxygen": null,
+      "skin_temperature": null,
+      "skin_temperature_change": null,
+      "steps": 1382,
+      "reasons": {
+        "readiness": "no-sleep",
+        "sleep_score": "no-sleep",
+        "load": "low-coverage",
+        "time_asleep": "no-sleep",
+        "time_in_bed": "no-sleep",
+        "sleep_need": "no-sleep",
+        "sleep_debt": "no-sleep",
+        "hrv": "no-sleep",
+        "resting_heart_rate": "no-sleep",
+        "respiratory_rate": "no-sleep",
+        "blood_oxygen": "no-sleep",
+        "skin_temperature": "no-sleep",
+        "skin_temperature_change": "no-sleep"
+      },
+      "flags": [
+        "partial-day"
+      ]
+    },
+    {
+      "day": "2026-12-24",
+      "readiness": null,
+      "sleep_score": 89,
+      "load": 46,
+      "time_asleep": 441,
+      "time_in_bed": 507,
+      "sleep_need": 464,
+      "sleep_debt": 12,
+      "hrv": 54,
+      "resting_heart_rate": 49,
+      "respiratory_rate": 13.8,
+      "blood_oxygen": 96,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": null,
+      "steps": 8546,
+      "reasons": {
+        "readiness": "needs-history",
+        "skin_temperature_change": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-25",
+      "readiness": null,
+      "sleep_score": 93,
+      "load": 21,
+      "time_asleep": 498,
+      "time_in_bed": 561,
+      "sleep_need": 487,
+      "sleep_debt": 0,
+      "hrv": 52,
+      "resting_heart_rate": 50,
+      "respiratory_rate": 13.8,
+      "blood_oxygen": 96,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": null,
+      "steps": 8125,
+      "reasons": {
+        "readiness": "needs-history",
+        "skin_temperature_change": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-26",
+      "readiness": null,
+      "sleep_score": 94,
+      "load": 41,
+      "time_asleep": 512,
+      "time_in_bed": 579,
+      "sleep_need": 466,
+      "sleep_debt": 0,
+      "hrv": 59,
+      "resting_heart_rate": 49,
+      "respiratory_rate": 13.8,
+      "blood_oxygen": 97,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": null,
+      "steps": 9978,
+      "reasons": {
+        "readiness": "needs-history",
+        "skin_temperature_change": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-27",
+      "readiness": null,
+      "sleep_score": 94,
+      "load": 54,
+      "time_asleep": 489,
+      "time_in_bed": 533,
+      "sleep_need": 473,
+      "sleep_debt": 0,
+      "hrv": 65,
+      "resting_heart_rate": 49,
+      "respiratory_rate": 13.2,
+      "blood_oxygen": 97,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": 0,
+      "steps": 9103,
+      "reasons": {
+        "readiness": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-28",
+      "readiness": null,
+      "sleep_score": 93,
+      "load": 74,
+      "time_asleep": 460,
+      "time_in_bed": 531,
+      "sleep_need": 481,
+      "sleep_debt": 10,
+      "hrv": 55,
+      "resting_heart_rate": 51,
+      "respiratory_rate": 14.1,
+      "blood_oxygen": 97,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": 0,
+      "steps": 8567,
+      "reasons": {
+        "readiness": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-29",
+      "readiness": null,
+      "sleep_score": 92,
+      "load": 66,
+      "time_asleep": 475,
+      "time_in_bed": 540,
+      "sleep_need": 516,
+      "sleep_debt": 21,
+      "hrv": 54,
+      "resting_heart_rate": 50,
+      "respiratory_rate": 13.5,
+      "blood_oxygen": 97,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": 0,
+      "steps": 9884,
+      "reasons": {
+        "readiness": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-30",
+      "readiness": null,
+      "sleep_score": 93,
+      "load": 78,
+      "time_asleep": 493,
+      "time_in_bed": 562,
+      "sleep_need": 514,
+      "sleep_debt": 10,
+      "hrv": 59,
+      "resting_heart_rate": 49,
+      "respiratory_rate": 13.8,
+      "blood_oxygen": 97,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": 0,
+      "steps": 9215,
+      "reasons": {
+        "readiness": "needs-history"
+      },
+      "flags": []
+    },
+    {
+      "day": "2026-12-31",
+      "readiness": 45,
+      "sleep_score": 92,
+      "load": 40,
+      "time_asleep": 465,
+      "time_in_bed": 534,
+      "sleep_need": 521,
+      "sleep_debt": 28,
+      "hrv": 55,
+      "resting_heart_rate": 49,
+      "respiratory_rate": 13.8,
+      "blood_oxygen": 97,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": 0,
+      "steps": 7402,
+      "reasons": {},
+      "flags": []
+    },
+    {
+      "day": "2027-01-01",
+      "readiness": 18,
+      "sleep_score": 93,
+      "load": 72,
+      "time_asleep": 479,
+      "time_in_bed": 547,
+      "sleep_need": 500,
+      "sleep_debt": 11,
+      "hrv": 48,
+      "resting_heart_rate": 50,
+      "respiratory_rate": 13.8,
+      "blood_oxygen": 96,
+      "skin_temperature": 33.4,
+      "skin_temperature_change": 0,
+      "steps": 8260,
+      "reasons": {},
+      "flags": []
+    }
+  ]
+}

@@ -6,7 +6,7 @@ compatibility problems**. A fix needs a reproducing sample and a failing test.
 ## Validating your own export
 
 For each provider you use (Apple Health, Health Auto Export, HealthSave, Garmin, Fitbit, Google Fit, WHOOP,
-Oura, Health Connect, CSV):
+Oura, Health Connect, OpenHoop, CSV):
 
 1. Import into a scratch database with `--report`, then run `quantified-self-doctor`:
 

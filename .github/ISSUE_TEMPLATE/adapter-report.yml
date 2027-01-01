@@ -32,6 +32,7 @@ body:
         - WHOOP (API v2)
         - Oura (API v2)
         - Health Connect
+        - OpenHoop
         - CSV
         - Other
     validations:
