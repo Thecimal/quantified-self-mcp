@@ -5,7 +5,7 @@ separate database file from the demo.
 
 Quantified Self MCP stores your health history in a local SQLite database (`data/health.db` in a source
 checkout, the per-user data directory when installed; `--db-path` or `HEALTH_DB_PATH` overrides).
-You can import data from CSV exports, Apple Health (`.zip` or `export.xml`), Health Auto Export JSON, HealthSave CSV/JSON, Garmin Connect GDPR JSON/CSV, Fitbit Google Takeout JSON/CSV, Oura Ring API (v2) JSON, Android Health Connect JSON, Google Fit Takeout, or WHOOP Developer API (v2) JSON using `quantified-self-init-db` (or `python init_db.py`).
+You can import data from CSV exports, Apple Health (`.zip` or `export.xml`), Health Auto Export JSON, HealthSave CSV/JSON, Garmin Connect GDPR JSON/CSV, Fitbit Google Takeout JSON/CSV, Oura Ring API (v2) JSON, Android Health Connect JSON, Google Fit Takeout, WHOOP Developer API (v2) JSON, or an OpenHoop day export using `quantified-self-init-db` (or `python init_db.py`).
 
 ## Quick Start
 
@@ -42,6 +42,9 @@ quantified-self-init-db whoop.json --source whoop
 
 # From Oura Ring API (v2) JSON
 quantified-self-init-db oura.json --source oura
+
+# From an OpenHoop day export (WHOOP 5.0 / MG without a membership)
+quantified-self-init-db openhoop_days.json --source openhoop
 ```
 
 ## HRV measurement algorithm
@@ -57,6 +60,7 @@ algorithm is never inferred from a device, app or importer name.
 | Health Auto Export, HealthSave | `heart_rate_variability` (HealthKit's only HRV type, SDNN) | `sdnn` |
 | WHOOP | recovery `score.hrv_rmssd_milli` | `rmssd` |
 | Oura | sleep `average_hrv` (documented by Oura as RMSSD) | `rmssd` |
+| OpenHoop | `hrv` (defined in the export as RMSSD during sleep) | `rmssd` |
 | Health Connect | `HeartRateVariabilityRmssdRecord`, or a `heartRateVariabilityRmssd` field | `rmssd` |
 | Health Connect | `HeartRateVariabilityRecord.heartRateVariabilityMillis` | `unknown` |
 | Fitbit | CSV `rmssd` column, JSON `value.rmssd` | `rmssd` |
@@ -306,6 +310,28 @@ quantified-self-init-db healthsave_export.csv --source healthsave --report
 
 Supports `step_count`, `sleep_total` (one merged row per night), `resting_heart_rate`, `heart_rate`, `heart_rate_variability` (SDNN), `body_mass` (`lb` -> `kg`), `workout_duration`, `apple_exercise_time` and `dietary_water`. Day totals (steps, water, exercise time) are exported as a `Total (deduplicated)` row plus one row per source; only the total is kept, so a day is not counted twice. `apple_exercise_time` is used only on days without a workout. Other metrics (sleep stages, workout calories, nutrition and so on) are listed as unmapped in `--report`. HealthSave's free exports cover up to 7 days at a time; longer ranges need its one-time Pro purchase.
 
+### 11. OpenHoop day export (`--source openhoop`)
+
+Import `openhoop_days.json` from [OpenHoop](https://github.com/DarioDML/OpenHoop), an open source app that reads WHOOP 5.0 and MG bands without a WHOOP account. Make the file in the app (You → Import, export and donate → Days for your AI assistant) or with its CLI (`npm run openhoop -- export --days --dir <folder>`).
+
+```bash
+quantified-self-init-db openhoop_days.json --source openhoop --report
+```
+
+| OpenHoop metric | Stored as | Notes |
+| :--- | :--- | :--- |
+| `steps` | `steps` | The band's count for that day |
+| `time_asleep` | `sleep_hours` | Minutes to hours; the main night only, naps are not in the export |
+| `resting_heart_rate` | `resting_heart_rate` | OpenHoop's definition: lowest 5-minute average during sleep |
+| `hrv` | `hrv_ms` | RMSSD during sleep |
+
+Readiness, sleep score, load, time in bed, sleep need, sleep debt, respiratory rate, blood oxygen and skin temperature have no canonical metric yet. They are not stored; `--report` lists each with the number of days that had a value.
+
+- A `null` is left out, never stored as zero. The export gives the reason per metric (for example `no-sleep`); that reason is not stored.
+- The file declares the unit of every metric. If one of the four above is not in the expected unit, the import stops instead of guessing.
+- Days are already your local days, without a time of day, so values are stored at noon.
+- Days flagged `partial-day` are imported as they are, and the last day may still be running. Import a later export to update them.
+
 ---
 
 ## Import Options & CLI Flags
@@ -313,7 +339,7 @@ Supports `step_count`, `sleep_total` (one merged row per night), `resting_heart_
 | Flag | Description |
 | --- | --- |
 | `--demo` | Seed the database with 60 days of synthetic health data for instant testing without an external file. |
-| `--source {auto,csv,apple-health,health-connect,google-fit,whoop,oura,fitbit,garmin,health-auto-export,healthsave}` | Explicitly declare format. Defaults to auto-detection (`.xml` or an Apple Health `export.zip` -> `apple-health`, otherwise `csv`; JSON formats always require `--source`). |
+| `--source {auto,csv,apple-health,health-connect,google-fit,whoop,oura,fitbit,garmin,health-auto-export,healthsave,openhoop}` | Explicitly declare format. Defaults to auto-detection (`.xml` or an Apple Health `export.zip` -> `apple-health`, otherwise `csv`; JSON formats always require `--source`). |
 | `--replace` | Wipe existing tables before importing instead of incrementally appending/upserting. |
 | `--report` | Print detailed import metrics: date range, records imported, skipped records, and unmapped types. |
 | `--map COLUMN=HEADER` | Rename CSV columns to standard schema names (repeatable). |

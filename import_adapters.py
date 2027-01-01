@@ -58,6 +58,8 @@ Currently supported:
   device provenance. See adapt_health_auto_export.
 - "healthsave" — CSV or JSON file exported by the iOS HealthSave app, routed through ingest.py with
   per-row source provenance. See adapt_healthsave.
+- "openhoop" — the day export (openhoop_days.json) of the OpenHoop app or CLI, routed through ingest.py with
+  source "OpenHoop". See adapt_openhoop.
 
 Canonical ingestion contract (ingest.py): every adapter in ADAPTERS emits validated observations
 (AdaptedImport.canonical_records) via ingest.normalize_batch and aggregates only what the contract
@@ -168,7 +170,7 @@ def _finite_float(raw: Any, what: str) -> float:
     int(inf) raise) or reaching an aggregate."""
     try:
         value = float(raw)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise RowError(f"{what} has non-numeric value {raw!r}") from exc
     if not math.isfinite(value):
         raise RowError(f"{what} has non-finite value {raw!r}")
@@ -3345,6 +3347,112 @@ def adapt_healthsave(path: Path) -> AdaptedImport:
     )
 
 
+_OPENHOOP_SOURCE = "OpenHoop"
+# OpenHoop metric key -> (canonical metric, the unit the file must declare for it). Every other metric the file
+# defines (readiness, load, blood oxygen, ...) has no canonical equivalent and is reported as unsupported.
+_OPENHOOP_METRIC_MAP: dict[str, tuple[str, str]] = {
+    "steps": ("steps", "steps"),
+    "time_asleep": ("sleep_hours", "minutes"),
+    "resting_heart_rate": ("resting_heart_rate", "bpm"),
+    "hrv": ("hrv_ms", "ms"),
+}
+
+
+def _openhoop_day(entry: Any) -> str:
+    day = entry.get("day") if isinstance(entry, dict) else None
+    if not isinstance(day, str) or not _GF_DATE_PREFIX_RE.match(day):
+        raise RowError(f"OpenHoop day has no YYYY-MM-DD date: {day!r}")
+    return day
+
+
+def _openhoop_observation(day: str, key: str, raw: Any) -> dict[str, Any]:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise RowError(f"OpenHoop {key} on {day} has non-numeric value {raw!r}")
+    canonical_metric, _ = _OPENHOOP_METRIC_MAP[key]
+    value = _finite_float(raw, f"OpenHoop {key} on {day}")
+    if canonical_metric == "sleep_hours":
+        value = round(value / 60, 2)
+    obs: dict[str, Any] = {
+        "metric": canonical_metric,
+        "timestamp": f"{day}T12:00:00",
+        "value": value if METRICS[canonical_metric].value_type == "float" else int(round(value)),
+        "unit": METRICS[canonical_metric].unit,
+        "source": _OPENHOOP_SOURCE,
+        "source_type": "wearable",
+        "source_record_id": f"OpenHoop/{key}:{day}",
+    }
+    if canonical_metric == "hrv_ms":
+        # OpenHoop defines its hrv metric as RMSSD during sleep.
+        obs.update(_hrv("rmssd", key))
+    return obs
+
+
+def adapt_openhoop(path: Path) -> AdaptedImport:
+    """Parse the day export of OpenHoop, an open source app for WHOOP 5.0 and MG bands (`--source openhoop`).
+
+    Reads `openhoop_days.json`: `{"metrics": {key: {"name", "unit", ...}}, "days": [{"day", key: value or null,
+    "reasons", "flags"}]}`. Maps `steps`, `time_asleep` (minutes to hours; the main night, naps not counted),
+    `resting_heart_rate` and `hrv` (RMSSD). `day` is already the user's local day, and for sleep the day the night
+    ended on; the file has no time of day, so each value is stored at noon.
+
+    - null means "not measured" (the export says why in `reasons`): it is left out, never read as zero.
+    - A mapped metric whose declared unit is not the expected one is refused for the whole file, not converted.
+    - Every other metric the file defines is counted in `unsupported_types`, once per day that has a value.
+    - A day listed twice is kept once, so its steps and sleep are not added together.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        sys.exit(f"Error: couldn't read {path} as an OpenHoop day export: {exc}")
+
+    definitions = payload.get("metrics") if isinstance(payload, dict) else None
+    days = payload.get("days") if isinstance(payload, dict) else None
+    if not isinstance(definitions, dict) or not isinstance(days, list):
+        raise RowError(f"{path} is not an OpenHoop day export (expected 'metrics' and 'days')")
+    if not days:
+        raise RowError(f"no days found in OpenHoop file {path}")
+    for key, (_, expected_unit) in _OPENHOOP_METRIC_MAP.items():
+        definition = definitions.get(key)
+        unit = definition.get("unit") if isinstance(definition, dict) else None
+        if unit != expected_unit:
+            raise RowError(f"OpenHoop {key} must be in {expected_unit}, but {path} declares {unit!r}")
+
+    pending_raws: list[dict[str, Any]] = []
+    pending_indices: list[int] = []
+    skipped = 0
+    unsupported_types: defaultdict[str, int] = defaultdict(int)
+    seen_days: set[str] = set()
+    for entry in days:
+        try:
+            day = _openhoop_day(entry)
+            if day in seen_days:
+                raise RowError(f"OpenHoop day {day} is listed more than once")
+        except RowError as exc:
+            print(f"Skipping an OpenHoop day in {path}: {exc}", file=sys.stderr)
+            skipped += 1
+            continue
+        seen_days.add(day)
+        for key in definitions:
+            raw = entry.get(key)
+            if raw is None:
+                continue
+            if key not in _OPENHOOP_METRIC_MAP:
+                unsupported_types[key] += 1
+                continue
+            try:
+                obs = _openhoop_observation(day, key, raw)
+            except RowError as exc:
+                print(f"Skipping an OpenHoop value in {path}: {exc}", file=sys.stderr)
+                skipped += 1
+                continue
+            pending_indices.append(len(pending_raws))
+            pending_raws.append(obs)
+
+    return _finalize_canonical_import(
+        pending_raws, pending_indices, skipped, dict(unsupported_types), _OPENHOOP_SOURCE, path
+    )
+
+
 def detect_adapter(path: Path) -> str:
     """Best-effort guess at which adapter a source file needs, by file
     extension (or zip contents for an Apple Health export.zip). Only used for
@@ -3375,4 +3483,5 @@ ADAPTERS: dict[str, Callable[[Path], AdaptedImport]] = {
     "garmin": adapt_garmin,
     "health-auto-export": adapt_health_auto_export,
     "healthsave": adapt_healthsave,
+    "openhoop": adapt_openhoop,
 }

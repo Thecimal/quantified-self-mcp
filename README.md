@@ -4,7 +4,7 @@
 
 **Evidence-aware AI access to your personal health data — local storage, deterministic analytics, and claim-tier caveats so an AI agent can't present weak or incomplete data as a strong conclusion.**
 
-A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, and CSV). Every analytical result carries source provenance, coverage/gap checks, and a `ClaimEvidence` tier — not just a number. Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
+A local-first Model Context Protocol (MCP) server for personal health exports (Apple Health, Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP v2 JSON, OpenHoop, and CSV). Every analytical result carries source provenance, coverage/gap checks, and a `ClaimEvidence` tier — not just a number. Keep storage and math on your machine, use **LM Studio / Ollama** for local inference or connect **Claude Desktop / Cursor / Windsurf** with field-level redaction.
 
 **New in 0.12: [live auto-sync](#live-auto-sync).** Pull your Oura data and receive Apple Health pushes from your phone with no manual exports, on a launchd/systemd schedule. Tokens stay in your OS keychain and data stays in your local SQLite.
 
@@ -127,7 +127,7 @@ quantified-self-init-db export.zip --db-path ~/quantified-self.db   # Apple Heal
 quantified-self-doctor --print-config --db-path ~/quantified-self.db
 ```
 
-Other sources (Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, CSV):
+Other sources (Health Auto Export, HealthSave, Garmin, Fitbit, Oura, Health Connect, Google Fit, WHOOP, OpenHoop, CSV):
 [import guide](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md).
 
 > **Important:** **Upgrading to 0.12?** The database migrates to schema version 12 on first start. An unknown name in `HEALTH_PRIVATE_FIELDS` now stops the server instead of leaving that metric exposed. The HTTP transport refuses requests whose `Host` or `Origin` isn't trusted and, after 0.13.0, needs `--transport http` and a bearer token; see [Optional HTTP Transport](#optional-http-transport) (stdio is unaffected). **Coming from 0.10.x?** 0.11.0 records which measurement algorithm (SDNN or RMSSD) each HRV value is, and marks HRV you imported earlier as `unknown`; re-run the import for each HRV source. Fitbit users: re-import once on 0.11.1 or later to fix nights that were counted twice.
@@ -247,6 +247,7 @@ Currently, only the Fitbit JSON importer has been checked against real exports (
 | **Health Connect** | JSON | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
 | **Google Fit** | Takeout JSON / CSV | 🧪 Synthetic/fixture-tested | Tested against generated fixtures |
 | **WHOOP** | Developer API v2 JSON | 🧪 Synthetic/fixture-tested, explicitly unverified | Written from WHOOP's published API docs; **not tried against a real account** ([docs/importing.md](https://github.com/Thecimal/quantified-self-mcp/blob/main/docs/importing.md)) |
+| **OpenHoop** | Day export JSON (`openhoop_days.json`) | 🧪 Synthetic/fixture-tested | Tested against `sample_data/openhoop_sample.json`, which OpenHoop's own CLI made from its simulated band; not compared with a real band's export yet |
 | **CSV** | Generic tabular | ➖ N/A (no vendor format to validate) | Correctness depends on your own column mapping, not adapter parsing |
 
 ### Metrics Supported Out of the Box

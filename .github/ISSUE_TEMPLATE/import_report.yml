@@ -31,6 +31,7 @@ body:
         - whoop
         - health-auto-export
         - healthsave
+        - openhoop
         - csv
     validations:
       required: true

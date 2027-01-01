@@ -28,6 +28,7 @@ have gaps; there is no HRV or heart rate. `--demo` writes only into a new, empty
 | Garmin              | `sample_data/garmin_sample.json` | `quantified-self-init-db <file>.json --source garmin` |
 | Health Auto Export  | `sample_data/health_auto_export_sample.json` | `quantified-self-init-db <file>.json --source health-auto-export` |
 | HealthSave          | `sample_data/healthsave_sample.csv` | `quantified-self-init-db <file>.csv --source healthsave` |
+| OpenHoop            | `sample_data/openhoop_sample.json` | `quantified-self-init-db <file>.json --source openhoop` |
 | CSV (generic)       | `sample_data/health_sample.csv` | `quantified-self-init-db <file>.csv` |
 
 "Inline" fixtures are JSON built directly inside the test function (written to `tmp_path`) rather than a file
@@ -43,6 +44,10 @@ Only two of the files above are generated rather than handwritten: `health_sampl
 verified by `tests/test_sample_data.py`). Every other fixture in the table above — the per-provider JSON/CSV
 files and the inline fixtures built in test functions — is handwritten to match that provider's documented
 export shape (WHOOP and Oura from their published API docs, since no public sample export exists for either).
+The exception is `openhoop_sample.json`: the unedited output of [OpenHoop](https://github.com/DarioDML/OpenHoop)'s
+CLI for its simulated band (`npm run openhoop -- sim --days 9 --db ./demo.db`, then
+`npm run openhoop -- export --days --dir ./out --db ./demo.db`). A new run gives new dates and values, so update
+`tests/test_openhoop_adapter.py` with it.
 
 To add or change a fixture:
 
